@@ -1,0 +1,24 @@
+{
+ "hover": {
+  "wind": "6 m/s + gusts +-9",
+  "wspd": 6.0,
+  "gamp": 9.0,
+  "no_loss": [
+   "6 m/s + gusts +-3",
+   "6 m/s + gusts +-6",
+   "6 m/s + gusts +-9"
+  ],
+  "extra_9ms_no_loss": true
+ },
+ "helix": {
+  "wind": "6 m/s + gusts +-9",
+  "wspd": 6.0,
+  "gamp": 9.0,
+  "no_loss": [
+   "6 m/s + gusts +-3",
+   "6 m/s + gusts +-6",
+   "6 m/s + gusts +-9"
+  ],
+  "extra_9ms_no_loss": true
+ }
+}
