@@ -23,7 +23,7 @@ PX4 multicopter cascade, both with its factory gains and with tuned gains.
 | `results/paper_final/` | figures (PDF) and LaTeX tables of the paper, with suggested captions in its README |
 | `results/gust_sweep/`, `results/model_error/` | summaries of the gust sweep and of the model-error test |
 | `results/*.json` | controller gains: BLF base configuration, PX4 tuned and PX4 factory gains |
-| `videos/` | comparison videos (MP4): Proposed (BLF) vs PX4 (tuned) vs PX4 (default) |
+| `videos/` | comparison videos (MP4): Proposed (BLF) vs PX4 (tuned) vs PX4 (default), see [Videos](#videos) |
 
 The folders `px4/` and `gazebo/` are copies for reading. The buildable code lives in the PX4 fork below; everything under `px4/` and
 `gazebo/` is identical to it.
@@ -104,6 +104,22 @@ Notes:
   (instances 1–4). Adapt the `CPUS` line to another CPU.
 - **Flight data:** the flight logs (ULog) and the per-run JSON files are not included, since they total tens of GB.
   The scripts write them under `logs/` and `results/`.
+
+## Videos
+
+The videos show, side by side, Proposed (BLF), PX4 (tuned) and PX4 (default) flying the same scenario, with the
+position error norm drawn live under each panel. [`videos/README.md`](videos/README.md) describes each video, what
+to look for and the main results.
+
+| video | scenario |
+|---|---|
+| [`s1_comparison.mp4`](videos/s1_comparison.mp4) | S1 helix with synthetic force and torque disturbances, scale 1.0 |
+| [`s1_scale03_comparison.mp4`](videos/s1_scale03_comparison.mp4) | S1 helix with synthetic disturbances, scale 0.3 |
+| [`hover_wind9_comparison.mp4`](videos/hover_wind9_comparison.mp4) | hover, constant wind 9 m/s |
+| [`hover_gusts_comparison.mp4`](videos/hover_gusts_comparison.mp4) | hover, wind 6 m/s + 1-cosine gusts of ±9 m/s |
+| [`helix_wind9_comparison.mp4`](videos/helix_wind9_comparison.mp4) | helix, constant wind 9 m/s |
+| [`helix_gusts_comparison.mp4`](videos/helix_gusts_comparison.mp4) | helix, wind 6 m/s + gusts of ±9 m/s |
+| [`helix_gusts_model_comparison.mp4`](videos/helix_gusts_model_comparison.mp4) | model error: helix, wind 6 m/s + gusts of ±9 m/s, vehicle mass ×1.3 and inertia ×1.2, controllers nominal |
 
 ## Contact
 
