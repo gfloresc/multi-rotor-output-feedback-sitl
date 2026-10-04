@@ -1,0 +1,9 @@
+# PX4 checkout (setup.sh), flight logs, per-run results and generated figures
+PX4-Autopilot/
+logs/
+.pydeps/
+__pycache__/
+*.ulg
+results/paper_figures/
+results/*_runs.json
+results/*_summary.json

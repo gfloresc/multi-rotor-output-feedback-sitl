@@ -1,0 +1,10 @@
+# Python packages of the scripts (tested with Python 3.10). The Gazebo Python bindings (gz.transport13,
+# gz.msgs10, used only to record the videos) come with Gazebo Harmonic.
+numpy>=1.24
+scipy>=1.10
+matplotlib>=3.7
+pymavlink>=2.4
+pyulog>=1.0
+pillow>=9.0
+imageio-ffmpeg>=0.4
+cma>=3.3
