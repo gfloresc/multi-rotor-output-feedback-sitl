@@ -1,0 +1,2 @@
+# as 4060: restore IMU_INTEG_RATE 1000 after px4-rc.simulator
+. ${R}etc/init.d-posix/airframes/4060_gz_x500_blf.post

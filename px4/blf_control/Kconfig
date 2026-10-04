@@ -1,0 +1,5 @@
+menuconfig MODULES_BLF_CONTROL
+	bool "blf_control"
+	default n
+	---help---
+		Enable support for blf_control (BLF + EHGO output-feedback multirotor controller)

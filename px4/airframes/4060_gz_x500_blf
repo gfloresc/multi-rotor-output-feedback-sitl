@@ -1,0 +1,138 @@
+#!/bin/sh
+#
+# @name Gazebo x500 flown by blf_control
+#
+# @type Quadrotor
+#
+# @maintainer blf_control authors
+#
+# Gazebo x500 controlled exclusively by the robust output-feedback controller with
+# predefined state boundaries (BLF + EHGO, module blf_control). No standard PX4
+# control law is started (see rc.mc_blf_apps). The vehicle is flown in Offboard
+# mode (thrust_and_torque) from arming to disarming, takeoff and landing included.
+#
+
+. ${R}etc/init.d/rc.mc_defaults
+
+# only blf_control, control_allocator, land_detector (and the hover thrust estimator) (rc.mc_blf_apps)
+set VEHICLE_TYPE mc_blf
+
+PX4_SIMULATOR=${PX4_SIMULATOR:=gz}
+PX4_GZ_WORLD=${PX4_GZ_WORLD:=blf_world}
+PX4_SIM_MODEL=${PX4_SIM_MODEL:=x500_blf}
+# heading north at spawn (NED yaw 0 = heading of x_d): ENU yaw +90 deg; z as in the model
+PX4_GZ_MODEL_POSE=${PX4_GZ_MODEL_POSE:="0,0,0.24,0,0,1.5707963"}
+
+param set-default SIM_GZ_EN 1
+# magnetometer from PX4 sensor_mag_sim (ground-truth attitude + WMM): the gz-sim 8 magnetometer frame
+# is only handled correctly for a level vehicle (tilt-dependent EKF yaw error)
+param set-default SENS_EN_MAGSIM 1
+
+# Allocation: rotor geometry of the Gazebo model (x500_base SDF: rotors at +-0.174 m, moment
+# constant 0.016 m, maximum rotor thrust motorConstant * maxRotVelocity^2 = 8.54858 N), so that the
+# allocator effectiveness equals the physical one (scripts/normalization.py). 4001 uses 0.13/0.22 m,
+# KM 0.05, CT 6.5 (roll -> yaw coupling of 0.27 N m per unit roll command).
+param set-default CA_AIRFRAME 0
+param set-default CA_ROTOR_COUNT 4
+param set-default CA_ROTOR0_PX 0.174
+param set-default CA_ROTOR0_PY 0.174
+param set-default CA_ROTOR0_KM 0.016
+param set-default CA_ROTOR0_CT 8.54858
+param set-default CA_ROTOR1_PX -0.174
+param set-default CA_ROTOR1_PY -0.174
+param set-default CA_ROTOR1_KM 0.016
+param set-default CA_ROTOR1_CT 8.54858
+param set-default CA_ROTOR2_PX 0.174
+param set-default CA_ROTOR2_PY -0.174
+param set-default CA_ROTOR2_KM -0.016
+param set-default CA_ROTOR2_CT 8.54858
+param set-default CA_ROTOR3_PX -0.174
+param set-default CA_ROTOR3_PY 0.174
+param set-default CA_ROTOR3_KM -0.016
+param set-default CA_ROTOR3_CT 8.54858
+
+# ESC mapping: rotor speed command = SIM_GZ_EC_MAX * sqrt(u) (THR_MDL_FAC = 1), so that the rotor
+# thrust (motorConstant * w^2) is linear in the allocator output u
+param set-default SIM_GZ_EC_FUNC1 101
+param set-default SIM_GZ_EC_FUNC2 102
+param set-default SIM_GZ_EC_FUNC3 103
+param set-default SIM_GZ_EC_FUNC4 104
+param set-default SIM_GZ_EC_MIN1 0
+param set-default SIM_GZ_EC_MIN2 0
+param set-default SIM_GZ_EC_MIN3 0
+param set-default SIM_GZ_EC_MIN4 0
+param set-default SIM_GZ_EC_MAX1 1000
+param set-default SIM_GZ_EC_MAX2 1000
+param set-default SIM_GZ_EC_MAX3 1000
+param set-default SIM_GZ_EC_MAX4 1000
+param set-default THR_MDL_FAC 1.0
+# idle rotor speed is 0 with this mapping: the ESC arming check (spinning feedback) would fail
+param set-default FD_ESCS_EN 0
+
+# hover thrust m g / BLF_FMAX = 2.0643 * 9.80665 / 34.194 (land detector, hover thrust estimator)
+param set-default MPC_THR_HOVER 0.592
+
+# the Gazebo navsat sensor has no latency (the default 110 ms makes the EKF fuse the GPS at the wrong
+# delayed time: ~20 ms position lag during manoeuvres); as the SIH airframes
+param set-default EKF2_GPS_DELAY 0
+
+# 1 kHz control: gyro, IMU integration and EKF output predictor (vehicle_attitude) at the IMU rate
+param set-default IMU_GYRO_RATEMAX 1000
+param set-default IMU_INTEG_RATE 1000
+
+# no RC / GCS failsafes during the automated experiments
+param set-default COM_RC_IN_MODE 4
+param set-default NAV_DLL_ACT 0
+param set-default NAV_RCL_ACT 0
+
+# ---- blf_control: vehicle model (scripts/normalization.py on the x500 SDF with the geometry above)
+param set-default BLF_MASS 2.0643
+param set-default BLF_JXX 0.02384
+param set-default BLF_JYY 0.02394
+param set-default BLF_JZZ 0.04400
+param set-default BLF_FMAX 34.194
+param set-default BLF_TQMAX_X 4.2072
+param set-default BLF_TQMAX_Y 4.2072
+param set-default BLF_TQMAX_Z 0.5471
+
+# ---- blf_control: x500 options: observers see the allocator output (BLF_OBS_ALLOC, default 1),
+# position predicted
+# between samples, vertical priority in the thrust saturation, command filter limited to the x500
+# angular-acceleration authority
+# applied-input model identified with torque/thrust steps in hover (scripts/identify_motor.py):
+# roll/pitch/thrust 1-3 ms delay + 17-19.5 ms first order -> 0.020 s; yaw torque 3.5 ms
+param set-default BLF_TAU_MOT 0.020
+param set-default BLF_TAU_MOT_Y 0.0035
+param set-default BLF_PPRED 1
+param set-default BLF_SAT_VPRIO 1
+
+# ---- blf_control: gains for the x500 (bounds of the paper unchanged)
+param set-default BLF_K_X 3.060
+param set-default BLF_K_Y 0.4331
+param set-default BLF_K_Z 1.048
+param set-default BLF_SIG_X 10.19
+param set-default BLF_SIG_Y 5.041
+param set-default BLF_SIG_Z 8.542
+param set-default BLF_KAP_R 1.042
+param set-default BLF_KAP_P 0.7196
+param set-default BLF_KAP_Y 0.4578
+param set-default BLF_MU_R 12.30
+param set-default BLF_MU_P 24.14
+param set-default BLF_MU_Y 1.498
+param set-default BLF_WF 32.80
+param set-default BLF_WF_YAW 1.439
+param set-default BLF_FLT_VMAX 59.7
+param set-default BLF_FLT_AMAX_RP 168.8
+param set-default BLF_FLT_AMAX_Y 9.21
+param set-default BLF_EPS_A 0.2069
+param set-default BLF_EPS_B 0.05438
+param set-default BLF_TILT_MAX 26.4
+param set-default BLF_T_MAX 33.12
+param set-default BLF_U3_MIN 2.07
+
+# log controller-relevant topics at full rate (default profile + blf topics in logged_topics.cpp)
+param set-default SDLOG_PROFILE 1
+# one log per flight (arm to disarm)
+param set-default SDLOG_MODE 0
+# log synchronously with blf_control (every controller sample, 1 kHz)
+set LOGGER_POLL_TOPIC blf_debug

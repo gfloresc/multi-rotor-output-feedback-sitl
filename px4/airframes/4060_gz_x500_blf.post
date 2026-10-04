@@ -1,0 +1,3 @@
+# px4-rc.simulator (sourced after the airframe) sets IMU_INTEG_RATE 250: restore 1 kHz so that
+# vehicle_imu, the EKF2 output predictor and vehicle_attitude (blf_control trigger) run at the IMU rate
+param set-default IMU_INTEG_RATE 1000

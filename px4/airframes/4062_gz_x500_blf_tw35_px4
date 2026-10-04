@@ -1,0 +1,22 @@
+#!/bin/sh
+#
+# @name Gazebo x500 (thrust-to-weight 3.5, mocap-like position) flown by the PX4 cascade
+#
+# @type Quadrotor
+#
+# @maintainer blf_control authors
+#
+# Scenario S2: airframe 4061 (model x500_blf_tw35, allocator geometry of the SDF, mocap-like EKF2)
+# flown by the standard PX4 multicopter cascade (mc_pos_control, mc_att_control, mc_rate_control)
+# in Offboard position mode. blf_control (BLF_PX4 1) only publishes the reference of every flight
+# phase (position setpoint with velocity and acceleration feed-forward), the disturbance wrench of
+# the scenario and blf_debug. Controller parameters: PX4 defaults (the x500 airframe 4001 sets
+# none), i.e. the factory tuning.
+#
+
+PX4_SIM_MODEL=${PX4_SIM_MODEL:=x500_blf_tw35}
+
+. ${R}etc/init.d-posix/airframes/4061_gz_x500_blf_tw35
+
+set VEHICLE_TYPE mc_blf_px4
+param set-default BLF_PX4 1

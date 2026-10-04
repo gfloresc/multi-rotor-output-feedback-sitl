@@ -1,0 +1,20 @@
+#!/bin/sh
+#
+# Multicopter flown by blf_control (BLF + EHGO output-feedback controller).
+#
+# None of the standard PX4 control laws are started (no mc_pos_control,
+# mc_att_control, mc_rate_control, flight_mode_manager): blf_control computes
+# the collective thrust and body torques directly and feeds the control
+# allocator. EKF2, commander, navigator, land detector and logger are the
+# standard ones; the hover thrust estimator only observes (hover thrust check).
+#
+# NOTE: Script variables are declared/initialized/unset in the rcS script.
+#
+
+control_allocator start
+
+blf_control start
+
+land_detector start multicopter
+
+mc_hover_thrust_estimator start

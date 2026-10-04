@@ -1,0 +1,108 @@
+#!/bin/sh
+#
+# @name Gazebo x500 (thrust-to-weight 3.5, mocap-like position) flown by blf_control
+#
+# @type Quadrotor
+#
+# @maintainer blf_control authors
+#
+# Airframe 4060 (blf_control, offboard thrust_and_torque from arming to disarming) on the model
+# x500_blf_tw35: same mass, inertia, geometry and rotor dynamics as x500_blf, rotors 2.07 times more
+# powerful (motorConstant 8.54858e-6 -> 1.771347e-5: thrust-to-weight 1.69 -> 3.5). Position and yaw
+# from an external-vision source that mimics motion capture (Gazebo pose of base_link at 200 Hz from the
+# gz OdometryPublisher, 3 mm white noise per axis added by gz_bridge); no GPS, no magnetometer, no
+# barometer fusion.
+#
+
+PX4_SIM_MODEL=${PX4_SIM_MODEL:=x500_blf_tw35}
+
+. ${R}etc/init.d-posix/airframes/4060_gz_x500_blf
+
+# Allocation: maximum rotor thrust motorConstant * maxRotVelocity^2 = 1.771347e-5 * 1000^2 = 17.71347 N
+# (geometry and moment constant as in 4060)
+param set-default CA_ROTOR0_CT 17.71347
+param set-default CA_ROTOR1_CT 17.71347
+param set-default CA_ROTOR2_CT 17.71347
+param set-default CA_ROTOR3_CT 17.71347
+
+# hover thrust m g / BLF_FMAX = 2.0643 * 9.80665 / 70.854 (land detector, hover thrust estimator)
+param set-default MPC_THR_HOVER 0.2857
+
+# ---- mocap-like state estimation: EKF2 fuses the external-vision pose (gz_bridge -> vehicle_visual_odometry)
+# position noise of the source: 3 mm (1 sigma) per axis
+param set-default SIM_GZ_ODOM_PN 0.003
+# horizontal + vertical position and yaw; vision is the height reference
+param set-default EKF2_EV_CTRL 11
+param set-default EKF2_HGT_REF 3
+# the odometry is time-stamped on arrival in lockstep: no delay. Fusion horizon 20 ms instead of 200 ms
+# (EKF2 raises EKF2_DELAY_MAX to the largest EKF2_*_DELAY, used or not: the airspeed default is 100 ms):
+# the output predictor integrates the IMU over a shorter horizon (S1 estimation error 14-17 -> ~5 mm RMS)
+param set-default EKF2_EV_DELAY 0
+param set-default EKF2_DELAY_MAX 20
+param set-default EKF2_ASP_DELAY 0
+# observation noise from the parameters (EKF2 minima: 1 cm, 0.05 rad; the source noise is 3 mm, 3 mrad)
+param set-default EKF2_EV_NOISE_MD 1
+param set-default EKF2_EVP_NOISE 0.01
+param set-default EKF2_EVA_NOISE 0.05
+# no GPS (not processed by the sensors hub, not subscribed by gz_bridge, not fused) and no magnetometer
+# (sensor_mag_sim needs the GPS-referenced global position for the WMM field; yaw comes from the vision
+# pose, as with motion capture); the barometer is present but not fused
+param set-default SYS_HAS_GPS 0
+param set-default SIM_GZ_EN_GPS 0
+param set-default EKF2_GPS_CTRL 0
+param set-default SYS_HAS_MAG 0
+param set-default SENS_EN_MAGSIM 0
+param set-default EKF2_MAG_TYPE 5
+param set-default EKF2_BARO_CTRL 0
+
+# ---- blf_control: vehicle model (scripts/normalization.py on x500_blf_tw35 with the geometry above)
+param set-default BLF_FMAX 70.854
+param set-default BLF_TQMAX_X 8.7176
+param set-default BLF_TQMAX_Y 8.7176
+param set-default BLF_TQMAX_Z 1.1337
+# applied-input model re-identified on this model (scripts/identify_motor.py, torque/thrust steps in
+# hover): roll/pitch 2 ms + 18 ms, thrust 3 ms + 17.5 ms (BLF_TAU_MOT 0.020 as in 4060); yaw torque 9 ms
+param set-default BLF_TAU_MOT_Y 0.009
+# roll/pitch setpoints with the paper's heading vector x_d (BLF_TILT_MEASYAW 0): at the measured heading the
+# x500 loses control in S1 (exact ZYX inversion: x diverges with these gains; construction of the paper at the
+# measured heading: 2 of 3 runs lost at scale 0.3)
+param set-default BLF_TILT_MEASYAW 0
+
+# ---- blf_control: gains for this airframe (bounds of the paper unchanged). Short retune from the 4060
+# gains (results/final_gains_tw35.json): CMA-ES on the host simulator of this model (exact map, mocap-like
+# estimation error), mean cost over S1 at scales 1.0 / 0.3 / 0 and the other variants at 0.3, then a SITL
+# check of three candidates. Tilt and T_max follow the thrust-to-weight 3.5.
+param set-default BLF_K_X 0.5558
+param set-default BLF_K_Y 0.58
+param set-default BLF_K_Z 1.0004
+param set-default BLF_SIG_X 5.109
+param set-default BLF_SIG_Y 1.37
+param set-default BLF_SIG_Z 0.5244
+param set-default BLF_KAP_R 5.650
+param set-default BLF_KAP_P 2.177
+param set-default BLF_KAP_Y 3.985
+param set-default BLF_MU_R 78.85
+param set-default BLF_MU_P 12.37
+param set-default BLF_MU_Y 2.233
+param set-default BLF_WF 40.93
+param set-default BLF_WF_YAW 3.103
+param set-default BLF_FLT_VMAX 24.21
+param set-default BLF_FLT_AMAX_RP 377.1
+param set-default BLF_FLT_AMAX_Y 3.182
+param set-default BLF_EPS_A 0.1268
+param set-default BLF_EPS_B 0.02799
+param set-default BLF_TILT_MAX 69.97
+param set-default BLF_T_MAX 47.89
+param set-default BLF_U3_MIN 4.062
+
+# x position bound of the law: BLF_LP_X = 0.15 m instead of the paper's 0.097 m. With 0.097 m the barrier terms saturate
+# u and the attitude near the bound and the S3 helix with wind loses control in some runs (x barrier exit, relay). Sweep
+# of 0.10-0.25 m (70 deg, BLF_SAFE_EXT 1, same gains; 3 repeats of S1 at scales 0.3 and 1.0 and of the helix at 6 m/s and
+# 6 m/s + gusts): 0.10 loses control in 3 of 12 runs, 0.12-0.25 in none; 0.15 is the smallest value within 10 % of the
+# lowest RMS, confirmed by 3 new repeats with other simulation seeds. max |e_p1| stays at 0.05 m, inside the paper's
+# 0.097 m, which is kept as the performance requirement.
+param set-default BLF_LP_X 0.15
+# y loop: BLF_K_Y 0.58 and BLF_SIG_Y 1.37 (were 0.1454, 0.3418). With l_p1 = 0.15 m the y loop can be stiffened without
+# breaking the x bound: grid k2 {0.145, 0.29, 0.58, 1.16} x sigma2 {0.34, 0.68, 1.37, 2.74} (other gains fixed; S1 0.3/1.0 and
+# helix 6 m/s + gusts, 3 repeats): the mean RMS falls from 446 to 110 mm and the mean y offset from -409 to -46 mm with no
+# loss; the stiffer points lose control. Confirmed with new seeds.
