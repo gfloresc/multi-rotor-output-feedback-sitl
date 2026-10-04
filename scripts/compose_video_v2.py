@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Comparison video v2 of one scenario, three panels side by side: Proposed (BLF) | PX4 (tuned) | PX4 (default).
 
-usage: compose_video_v2.py <s1|hover_gusts|helix_gusts> [--gamp A] [--wspd W] [--preview k]
+usage: compose_video_v2.py <scenario of video_flight.py> [--gamp A] [--wspd W] [--preview k]
    --preview k: write only the title card and output frame k as PNG (results/videos/v2/preview_<scenario>_*.png)
 
 Inputs (VID=v2 record_videos.sh): logs/video/v2/<scenario>_<ctrl>.ulg and logs/video/v2/frames_<scenario>_<ctrl>/,
@@ -42,21 +42,42 @@ IMG_W, IMG_H = 616, 693            # camera 960x1080 (8:9) scaled into each 640 
 
 
 def scenario_text(sc, gamp, wspd):
-    common = [r'Vehicle: x500, thrust-to-weight 3.5 (PX4 SITL + Gazebo, real time, one flight per panel, same seed)',
-              r'Panels, left to right: Proposed (BLF)  $|$  PX4 (tuned)  $|$  PX4 (default: factory gains,'
+    """title and lines of the title card; gamp/wspd only for hover_gusts and helix_gusts (the other scenarios have
+    the fixed conditions of video_flight.SCEN)"""
+    vehicle = r'Vehicle: x500, thrust-to-weight 3.5 (PX4 SITL + Gazebo, real time, one flight per panel, same seed)'
+    common = [r'Panels, left to right: Proposed (BLF)  $|$  PX4 (tuned)  $|$  PX4 (default: factory gains,'
               r' $\mathtt{MPC\_Z\_VEL\_MAX\_DN} = 3$ m/s)',
               r'Scene: green = position reference, orange = vehicle trail.   '
               r'Plots: position error norm $\|e_p\|$, same axes in the three panels']
-    gust = (rf'Mean wind {wspd:g} m/s toward $+y$ (east) with three 1-cosine gusts of $+{gamp:g}$, $-{gamp:g}$, '
-            rf'$+{gamp:g}$ m/s at $t$ = 1, 2.5, 4 s')
+    gusts = lambda w, g: (rf'Mean wind {w:g} m/s toward $+y$ (east) with three 1-cosine gusts of $+{g:g}$, $-{g:g}$, '
+                          rf'$+{g:g}$ m/s at $t$ = 1, 2.5, 4 s')
+    s1 = lambda scale: (rf'Helical reference of the paper; force and torque disturbances $\Delta^v$, $\Delta^\Upsilon$ of '
+                        rf'the paper at scale {scale:.1f}; no wind')
+    helix = r'Helical reference of S1 without the synthetic disturbances; '
     if sc == 's1':
-        return ('Scenario S1: helix with synthetic disturbances',
-                [r'Helical reference of the paper; force and torque disturbances $\Delta^v$, $\Delta^\Upsilon$ of the '
-                 r'paper at scale 1.0; no wind'] + common)
+        return 'Scenario S1: helix with synthetic disturbances (scale 1.0)', [s1(1.0), vehicle] + common
+    if sc == 's1_scale03':
+        return 'Scenario S1: helix with synthetic disturbances (scale 0.3)', [s1(0.3), vehicle] + common
     if sc == 'hover_gusts':
-        return (rf'Scenario S3: hover, wind {wspd:g} m/s + gusts of $\pm{gamp:g}$ m/s', [gust] + common)
-    return (rf'Scenario S3: helix, wind {wspd:g} m/s + gusts of $\pm{gamp:g}$ m/s',
-            [r'Helical reference of S1 without the synthetic disturbances; ' + gust[0].lower() + gust[1:]] + common)
+        return rf'Scenario S3: hover, wind {wspd:g} m/s + gusts of $\pm{gamp:g}$ m/s', [gusts(wspd, gamp), vehicle] + common
+    if sc == 'helix_gusts':
+        g = gusts(wspd, gamp)
+        return (rf'Scenario S3: helix, wind {wspd:g} m/s + gusts of $\pm{gamp:g}$ m/s',
+                [helix + g[0].lower() + g[1:], vehicle] + common)
+    if sc == 'hover_wind9':
+        return 'Scenario S3: hover, constant wind 9 m/s', [r'Constant wind of 9 m/s toward $+y$ (east), no gusts', vehicle] + common
+    if sc == 'helix_wind9':
+        return ('Scenario S3: helix, constant wind 9 m/s',
+                [helix + r'constant wind of 9 m/s toward $+y$ (east), no gusts', vehicle] + common)
+    if sc == 'helix_gusts_model':
+        g = gusts(6.0, 9.0)
+        return (r'Model error: helix, wind 6 m/s + gusts of $\pm 9$ m/s, mass $\times 1.3$, inertia $\times 1.2$',
+                [helix + g[0].lower() + g[1:],
+                 r'Simulated vehicle: x500 with 1.3 times the nominal mass (a load at the centre of mass; thrust-to-weight 2.69)'
+                 r' and 1.2 times the nominal inertia',
+                 r'All controllers keep their nominal parameters (BLF: nominal $m$ and $J$; PX4: unchanged gains and '
+                 r'$\mathtt{MPC\_THR\_HOVER}$)'] + common)
+    raise ValueError(sc)
 
 
 def load_run(sc, case, tv):
@@ -127,7 +148,7 @@ def main():
     plt.close(fig)
 
     # scenario
-    log_y = sc == 'hover_gusts'
+    log_y = sc.startswith('hover')
     ymax = max(e[(t >= T0) & (t <= T1)].max() for _, t, e in runs)
     fig = plt.figure(figsize=(W / DPI, H / DPI), dpi=DPI, facecolor='w')
     ims, lines_, dots, ttxt = [], [], [], []

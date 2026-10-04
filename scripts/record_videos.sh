@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Record the camera frames of the video runs (world blf_world_video from make_video_world.py, Gazebo server with
 # offscreen rendering on the GPU, real time, SITL instance 1).
-#   [VID=v1|v2] [BLF_GAMP=A] [BLF_WSPD=W] record_videos.sh <s1|hover_gusts|helix_gusts> [controllers]
+#   [VID=v1|v2] [BLF_GAMP=A] [BLF_WSPD=W] record_videos.sh <scenario of video_flight.py> [controllers]
 #   controllers: blf, px4 (= px4t, PX4 tuned), px4d (PX4 default); default: v1 "blf px4", v2 "blf px4t px4d"
 #   BLF_GAMP/BLF_WSPD: gust amplitude and mean wind of the gust scenarios [m/s] (default 3 and 6)
 # Output: logs/video[/v2]/<scenario>_<ctrl>.ulg and .../frames_<scenario>_<ctrl>/ (JPEG + frames.csv, simulation time)
@@ -10,6 +10,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/paths.sh"   # S, ROOT, PX4
 VID=${VID:-v1}
 if [ "$VID" = v1 ]; then OUT=$ROOT/logs/video; DEF="blf px4"; else OUT=$ROOT/logs/video/$VID; DEF="blf px4t px4d"; fi
 SC=${1:?scenario}; shift
+# model-error video: the Gazebo vehicle has mass x1.3 and inertia x1.2 (make_model_variants.py); controllers nominal
+if [ "$SC" = helix_gusts_model ]; then export BLF_SIM_MODEL=${BLF_SIM_MODEL:-gz_x500_blf_tw35_m130j120}; fi
 CTRLS=${*:-$DEF}
 mkdir -p "$OUT"
 # shellcheck disable=SC1091
