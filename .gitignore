@@ -19,3 +19,7 @@ results/paper_final/
 results/gust_sweep/
 results/model_error/
 results/videos/
+# supplementary video: narration environment, voice model, fonts and intermediate segments
+.venv-media/
+third_party/
+results/video_supp/
