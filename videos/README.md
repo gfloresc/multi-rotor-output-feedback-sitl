@@ -7,9 +7,11 @@ software-in-the-loop with Gazebo Harmonic, a Holybro x500 model with thrust-to-w
 
 - **Title card (3 s):** the scenario and its conditions.
 - **Panels, left to right:**
-  - **Proposed (BLF):** the output-feedback controller of the paper. It uses barrier Lyapunov function position and
-    attitude control, with extended high-gain observers that estimate and compensate the disturbances. It runs as
-    the PX4 module `blf_control` (airframe 4061).
+  - **Proposed (BLF):** the output-feedback controller of the journal version. It uses barrier Lyapunov function
+    position and attitude control, with extended high-gain observers that estimate and compensate the disturbances.
+    The position law places the barrier on xi = e_v − alpha (bound b) instead of on the velocity error, with the
+    position term weighted by gamma and the damping −xi (sigma + sigma^b xi²/(b² − xi²)). It runs as the PX4 module
+    `blf_control` (airframe 4063, gains `results/xi_tune/xi_final_gains.json`).
   - **PX4 (tuned):** the standard PX4 multicopter cascade (position, velocity, attitude and rate loops) with tuned
     gains (`results/px4_tuned.json`).
   - **PX4 (default):** the same cascade with the factory x500 gains. The only change is `MPC_Z_VEL_MAX_DN = 3 m/s`,
@@ -28,12 +30,16 @@ software-in-the-loop with Gazebo Harmonic, a Holybro x500 model with thrust-to-w
 - **Wind:** where there is wind, it blows toward +y (east), lateral to the direction in which the helix advances.
 - **Gusts:** 1-cosine profiles of amplitude +A, −A and +A, at t = 1, 2.5 and 4 s.
 
-**Each video is a single new flight per panel** (simulation seed 70001). The numbers below are the medians of three
-runs per case from the paper tables (`results/paper_final/tables/`). The flights in the videos are close to them: their RMS differs by at
-most 16 mm. The metrics are:
+**Each video is a single flight per panel** (simulation seed 70001). The BLF panel was recorded with airframe 4063
+in its final configuration; the PX4 panels are the recordings of the video set v2 (same world, seed and PX4 cascade).
+The numbers below are the medians of the journal campaign: S1 six runs per controller (`results/S1_J2_*`,
+`S2_J_*`), S3 three runs (BLF `S3J2_runs.json`, `S3J2gust_runs.json`; PX4 `S3J_runs.json`, `S3Jgust_runs.json`).
+The RMS of the BLF flights in the videos is within 15 mm of them (S1 scale 1.0: 203 mm against a median of 188 mm;
+S1 at full scale varies widely from flight to flight).
+The metrics are:
 - **RMS:** RMS of ‖e_p‖ over 1 < t ≤ 6 s.
-- **max|e_p1|:** the peak error along the direction of advance of the helix. The paper specifies a bound of
-  0.097 m on it.
+- **max|e_p1|:** the peak error along the direction of advance of the helix. The conference paper specifies a bound
+  of 0.097 m on it.
 
 ## 1. S1 helix with synthetic disturbances, scale 1.0 — [`s1_comparison.mp4`](s1_comparison.mp4)
 
@@ -48,8 +54,8 @@ paper at full scale. There is no wind and the vehicle is nominal.
 
 | | Proposed (BLF) | PX4 (tuned) | PX4 (default) |
 |---|---|---|---|
-| RMS ‖e_p‖ [mm] | 188 | 444 | 770 |
-| max\|e_p1\| [m] | 0.056 | 0.094 | 0.336 |
+| RMS ‖e_p‖ [mm] | 188 | 438 | 765 |
+| max\|e_p1\| [m] | 0.065 | 0.092 | 0.331 |
 
 ## 2. S1 helix with synthetic disturbances, scale 0.3 — [`s1_scale03_comparison.mp4`](s1_scale03_comparison.mp4)
 
@@ -62,8 +68,8 @@ paper at full scale. There is no wind and the vehicle is nominal.
 
 | | Proposed (BLF) | PX4 (tuned) | PX4 (default) |
 |---|---|---|---|
-| RMS ‖e_p‖ [mm] | 65 | 247 | 489 |
-| max\|e_p1\| [m] | 0.058 | 0.096 | 0.209 |
+| RMS ‖e_p‖ [mm] | 75 | 242 | 487 |
+| max\|e_p1\| [m] | 0.066 | 0.096 | 0.210 |
 
 ## 3. Hover under a constant wind of 9 m/s — [`hover_wind9_comparison.mp4`](hover_wind9_comparison.mp4)
 
@@ -78,8 +84,8 @@ paper at full scale. There is no wind and the vehicle is nominal.
 
 | | Proposed (BLF) | PX4 (tuned) | PX4 (default) |
 |---|---|---|---|
-| RMS ‖e_p‖ [mm] | 1 | 498 | 186 |
-| max\|e_p1\| [m] | 0.001 | 0.002 | 0.004 |
+| RMS ‖e_p‖ [mm] | 1 | 499 | 188 |
+| max\|e_p1\| [m] | 0.001 | 0.003 | 0.003 |
 
 (In hover the wind acts along y, so ‖e_p‖ is the relevant metric. e_p1 is the error along x.)
 
@@ -96,7 +102,7 @@ is the most intense case of the gust sweep in the paper. The vehicle is nominal.
 
 | | Proposed (BLF) | PX4 (tuned) | PX4 (default) |
 |---|---|---|---|
-| RMS ‖e_p‖ [mm] | 23 | 348 | 318 |
+| RMS ‖e_p‖ [mm] | 27 | 348 | 322 |
 | max\|e_p1\| [m] | 0.001 | 0.003 | 0.006 |
 
 ## 5. Helix under a constant wind of 9 m/s — [`helix_wind9_comparison.mp4`](helix_wind9_comparison.mp4)
@@ -111,8 +117,8 @@ nominal.
 
 | | Proposed (BLF) | PX4 (tuned) | PX4 (default) |
 |---|---|---|---|
-| RMS ‖e_p‖ [mm] | 68 | 402 | 237 |
-| max\|e_p1\| [m] | 0.057 | 0.103 | 0.216 |
+| RMS ‖e_p‖ [mm] | 62 | 408 | 238 |
+| max\|e_p1\| [m] | 0.067 | 0.105 | 0.215 |
 
 ## 6. Helix with 6 m/s wind and gusts of ±9 m/s — [`helix_gusts_comparison.mp4`](helix_gusts_comparison.mp4)
 
@@ -125,8 +131,8 @@ vehicle is nominal.
 
 | | Proposed (BLF) | PX4 (tuned) | PX4 (default) |
 |---|---|---|---|
-| RMS ‖e_p‖ [mm] | 62 | 297 | 393 |
-| max\|e_p1\| [m] | 0.058 | 0.103 | 0.218 |
+| RMS ‖e_p‖ [mm] | 67 | 301 | 385 |
+| max\|e_p1\| [m] | 0.065 | 0.103 | 0.217 |
 
 ## 7. Model error: helix with 6 m/s wind and gusts of ±9 m/s, mass ×1.3 and inertia ×1.2 — [`helix_gusts_model_comparison.mp4`](helix_gusts_model_comparison.mp4)
 
@@ -144,10 +150,12 @@ and the observers. The PX4 gains and its hover-thrust setting are unchanged.
 
 | | Proposed (BLF) | PX4 (tuned) | PX4 (default) |
 |---|---|---|---|
-| RMS ‖e_p‖ [mm] | 135 | 245 | 373 |
-| max\|e_p1\| [m] | 0.056 | 0.108 | 0.217 |
+| RMS ‖e_p‖ [mm] | 118 | 245 | 373 |
+| max\|e_p1\| [m] | 0.066 | 0.108 | 0.217 |
 
-Nominal vehicle in the same conditions, from video 6: 62, 297 and 393 mm.
+Medians of the model-error test: BLF six runs (`scripts/run_journal_blf_rows.sh`, `MEJ2_m130j120_S3`), PX4 three runs
+(`scripts/run_model_error.sh`). The BLF flight of this video: 120 mm.
+Nominal vehicle in the same conditions, from video 6: 67, 301 and 385 mm.
 
 ## How the videos were made
 
@@ -157,6 +165,8 @@ Nominal vehicle in the same conditions, from video 6: 62, 297 and 393 mm.
   before the scenario.
   The Gazebo world `blf_world_video.sdf` (see `scripts/make_video_world.py`) adds the follow camera and the reference
   and trail markers through the `BlfVideoSystem` plugin. The camera frames are recorded with their simulation time.
+- **Set v3:** `scripts/record_videos_v3.sh` records the BLF panel of every scenario with `VID=v3 record_videos.sh`
+  (airframe 4063), links the PX4 recordings of v2 and composes the videos into `results/videos/v3/` (copied to `videos/`).
 - **Composition:** `scripts/compose_video_v2.py <scenario>` synchronizes the three flights on the start of the
   scenario, read from the flight logs. It draws every frame with matplotlib (Computer Modern fonts) and encodes
   H.264, 1920×1080 at 30 fps.

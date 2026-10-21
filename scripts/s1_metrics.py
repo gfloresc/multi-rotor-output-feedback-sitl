@@ -78,7 +78,12 @@ def metrics_from_debug(b, P, T1=None, gt=None, lpos=None, att_gt=None):
         sat_act=float(np.mean((sf & SAT_ACT) != 0)), sat_any=float(np.mean(sf != 0)),
         nan=int(not finite),
     )
-    m['r_max'] = float(max(m['r_ep'] + m['r_ev'] + m['r_eT']))
+    # law with the barrier on xi (BLF_XI_BARRIER): bound ratio of xi_hat to b
+    m['r_xi'] = []
+    if int(P.get('BLF_XI_BARRIER', 0)) == 1 and 'xi_hat[0]' in b:
+        bx = np.array([P.get('BLF_B_X', 1.0), P.get('BLF_B_Y', 1.0), P.get('BLF_B_Z', 1.0)])
+        m['r_xi'] = [float(x) for x in np.abs(vec(b, 'xi_hat')[i]).max(0) / bx]
+    m['r_max'] = float(max(m['r_ep'] + m['r_ev'] + m['r_eT'] + m['r_xi']))
     # yaw-channel disturbance estimate (Euler acceleration, rad/s^2) and the injected one
     du3, du3t = b['du_hat[2]'][i].astype(np.float64), b['du_true[2]'][i].astype(np.float64)
     m['du3_max'], m['du3_rms'] = float(np.abs(du3).max()), float(np.sqrt(np.mean(du3 ** 2)))
@@ -112,7 +117,7 @@ def metrics_from_debug(b, P, T1=None, gt=None, lpos=None, att_gt=None):
             m['gt_max_ep'] = float(ng[jg].max())
             m['gt_r_ep'] = [float(x) for x in np.abs(eg).max(0) / lp]
     # spec cost (Sec. 6)
-    ratios = np.array(m['r_ep'] + m['r_ev'] + m['r_eT'])
+    ratios = np.array(m['r_ep'] + m['r_ev'] + m['r_eT'] + m['r_xi'])
     m['J'] = float(m['rms_ep'] + m['max_ep'] + 5.0 * np.sum(np.maximum(0, ratios - 0.92))
                    + 0.2 * m['rms_eT'] + 0.01 * float(np.sum(np.array(m['tv_tau']) / tau_hover(P)))
                    + 0.2 * m['sat_act'])

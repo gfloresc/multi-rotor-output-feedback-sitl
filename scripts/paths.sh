@@ -11,9 +11,9 @@ export BLF_ROOT=$ROOT
 export PYTHONPATH=$ROOT/.pydeps${PYTHONPATH:+:$PYTHONPATH}
 # airframe of the SITL experiments (env BLF_AIRFRAME): 4060 = x500_blf (thrust-to-weight 1.69, GPS + baro
 # + magnetometer EKF2), 4061 = x500_blf_tw35 (thrust-to-weight 3.5, mocap-like external-vision EKF2),
-# 4062 = 4061 flown by the PX4 cascade (S2)
+# 4062 = 4061 flown by the PX4 cascade (S2), 4063 = 4061 with the xi-barrier law (journal version)
 AIRFRAME=${BLF_AIRFRAME:-4060}
 case "$AIRFRAME" in
-4061 | 4062) SIM_TARGET=gz_x500_blf_tw35 ;;
+4061 | 4062 | 4063) SIM_TARGET=gz_x500_blf_tw35 ;;
 *) SIM_TARGET=gz_x500_blf ;;
 esac

@@ -295,6 +295,11 @@ bool Controller::setParams(const Params &p)
 		return false;
 	}
 
+	if (p.xi_barrier && !(p.b(0) > 0.0 && p.b(1) > 0.0 && p.b(2) > 0.0 && p.gam(0) > 0.0 && p.gam(1) > 0.0 && p.gam(2) > 0.0
+			       && p.sigb(0) >= 0.0 && p.sigb(1) >= 0.0 && p.sigb(2) >= 0.0)) {
+		return false;
+	}
+
 	// keep the observer and filter states, change only the gains
 	_pos.configure(p.abar, p.eps_a);
 	_att.configure(p.bbar, p.eps_b);
@@ -419,6 +424,18 @@ void virtualControlExt(double x, double l, double k, double xa, double &alpha, d
 	alpha = -k * (l * l - xa * xa) * xs + dalpha * (x - xs);
 }
 
+double xiFactorExt(double x, double b, double rho)
+{
+	const double a = rho * b;
+
+	if (fabs(x) <= a) {
+		return b * b - x * x;
+	}
+
+	const double f0 = b * b - a * a;
+	return f0 * f0 / (f0 + 2.0 * a * (fabs(x) - a));
+}
+
 void Controller::control(const Vec3 &p_meas, const Vec3 &Th, const Vec3 &v_used, const Vec3 &U_used,
 			 const Reference &ref, Output &o)
 {
@@ -466,7 +483,35 @@ void Controller::control(const Vec3 &p_meas, const Vec3 &Th, const Vec3 &v_used,
 
 		const double Dvc = clampSym(Dv(i), P.D_sat, c);
 		flags |= c ? (SAT_DV_X << i) : 0u;
-		u(i) = -Dvc - P.g * ez(i) + ref.a(i) + alpha_dot(i) - P.sigma(i) * xi(i) - bp - bv + 0.5 * alpha(i);
+
+		if (P.xi_barrier) {
+			// barrier on xi (bound b): V2 = sum gam/2 log(lp^2 / (lp^2 - eps^2)) + 1/2 sum log(b^2 / (b^2 - xi^2)) with
+			// the position term weighted by gam and the damping -xi rho, rho = sigma + sigb xi^2 / (b^2 - xi^2)
+			// (sigb = 0: linear; sigb = sigma: sigma b^2 xi / (b^2 - xi^2)) gives
+			// dV2/dt = -sum gam k eps^2 - sum rho xi^2 / (b^2 - xi^2)
+			// (+ sum xi delta / (b^2 - xi^2) with delta = Dv - Dv_hat); the factor b^2 - xi^2 and the damping term
+			// with the safe extension (or xi clamped to clamp_ratio b), flags SAT_EV_* on |xi| >= clamp_ratio b
+			const double b2 = P.b(i) * P.b(i);
+			double fxi, dxi;
+
+			if (P.safe_ext) {
+				fxi = xiFactorExt(xi(i), P.b(i), P.safe_rho);
+				// xi^3 / (b^2 - xi^2) = b^2 xi / (b^2 - xi^2) - xi, with the C1 extension of the barrier term
+				dxi = P.sigma(i) * xi(i) + P.sigb(i) * (b2 * barrierExt(xi(i), P.b(i), P.safe_rho) - xi(i));
+
+			} else {
+				const double xic = clampSym(xi(i), P.clamp_ratio * P.b(i), c);
+				fxi = b2 - xic * xic;
+				dxi = P.sigma(i) * xi(i) + P.sigb(i) * xic * xic * xic / (b2 - xic * xic);
+			}
+
+			flags &= ~(SAT_EV_X << i);
+			flags |= (fabs(xi(i)) >= P.clamp_ratio * P.b(i)) ? (SAT_EV_X << i) : 0u;
+			u(i) = -Dvc - P.g * ez(i) + ref.a(i) + alpha_dot(i) - dxi - P.gam(i) * fxi * bp;
+
+		} else {
+			u(i) = -Dvc - P.g * ez(i) + ref.a(i) + alpha_dot(i) - P.sigma(i) * xi(i) - bp - bv + 0.5 * alpha(i);
+		}
 	}
 
 	// ---------------------------------------------------------------- saturations of u (paper Sec. IV-D)
@@ -552,7 +597,8 @@ void Controller::control(const Vec3 &p_meas, const Vec3 &Th, const Vec3 &v_used,
 	eta_raw(2) = wrapPi(eta_raw(2));
 	const Vec3 DU(P.comp && P.comp_att[0] ? _att.d()(0) : 0.0, P.comp && P.comp_att[1] ? _att.d()(1) : 0.0,
 		      P.comp && P.comp_att[2] ? _att.d()(2) : 0.0);
-	const Vec3 fU = fUpsilon(U_used, P.J);
+	// f(Upsilon) of the paper model; with the exact map the gyroscopic terms are cancelled by the map itself
+	const Vec3 fU = (P.exact_map && !P.exmap_f) ? Vec3{} : fUpsilon(U_used, P.J);
 	Vec3 eta, beta, beta_dot, e_U, zeta, Jt;
 
 	for (int i = 0; i < 3; i++) {

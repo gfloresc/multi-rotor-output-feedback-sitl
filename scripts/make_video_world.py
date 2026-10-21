@@ -18,6 +18,7 @@ N_PATH = 150
 # CAM_OFFSET: ENU from the (low-passed) vehicle position; trail: sphere count, period [s], radius [m]
 VERSIONS = {'v1': dict(CAM_OFFSET='3.2 -2.6 1.4', N_TRAIL=120, TRAIL_PERIOD=0.05, TRAIL_R=0.012, TRAIL_EMI='1 0.45 0', TRAIL_RESET='false'),
             'v2': dict(CAM_OFFSET='1.92 -1.56 0.84', N_TRAIL=700, TRAIL_PERIOD=0.02, TRAIL_R=0.008, TRAIL_EMI='0.55 0.16 0', TRAIL_RESET='true')}
+VERSIONS['v3'] = VERSIONS['v2']     # v3: v2 world, BLF panel with the xi-barrier law (airframe 4063)
 V = VERSIONS[sys.argv[1] if len(sys.argv) > 1 else 'v2']
 CAM_OFFSET, N_TRAIL = V['CAM_OFFSET'], V['N_TRAIL']
 

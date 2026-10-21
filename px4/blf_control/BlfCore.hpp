@@ -37,8 +37,9 @@
  * Algorithm of blf_control, independent of uORB so that the same code runs in
  * PX4 and in the host simulator (tests against the Python reference):
  *
- *  - position law with barrier Lyapunov functions (predefined bounds lp, mv), optionally with a safe extension
- *    outside the constraint set (Params::safe_ext),
+ *  - position law with barrier Lyapunov functions (predefined bounds lp, mv; or lp and the bound b of
+ *    xi = e_v - alpha, Params::xi_barrier), optionally with a safe extension outside the constraint set
+ *    (Params::safe_ext),
  *  - allocation T = m |u|, R_d(u, x_d) and Theta_d (ZYX),
  *  - second-order command filter for Theta_d and its derivatives,
  *  - attitude law with barrier Lyapunov functions (bound lT),
@@ -70,7 +71,7 @@ enum SatFlag : uint32_t {
 	SAT_EPS_X      = 1u << 0,  ///< |e_p| >= 0.995 lp (paper law: clamped in the barrier terms)
 	SAT_EPS_Y      = 1u << 1,
 	SAT_EPS_Z      = 1u << 2,
-	SAT_EV_X       = 1u << 3,  ///< |e_v_hat| >= 0.995 mv (paper law: clamped)
+	SAT_EV_X       = 1u << 3,  ///< |e_v_hat| >= 0.995 mv (paper law: clamped); xi_barrier: |xi_hat| >= 0.995 b
 	SAT_EV_Y       = 1u << 4,
 	SAT_EV_Z       = 1u << 5,
 	SAT_ETA_R      = 1u << 6,  ///< e_Theta clamped to 0.995 lT
@@ -138,6 +139,15 @@ struct Params {
 	                                            ///< its extremum), alpha_dot = (d alpha/d e_p) e_v consistent with it;
 	                                            ///< false: paper law with the errors clamped to clamp_ratio of the bounds
 	double safe_rho{0.9};                       ///< threshold of the safe extension (fraction of the bounds)
+	bool xi_barrier{false};                     ///< position law with the barrier on xi = e_v - alpha (bound b):
+	                                            ///< u = ... - xi (sigma + sigb xi^2 / (b^2 - xi^2)) - gam (b^2 - xi^2) eps / (lp^2 - eps^2), no e_v
+	                                            ///< barrier, no alpha/2 (false: paper law with the e_v barrier on mv)
+	Vec3 b{1.0, 1.0, 1.0};                      ///< bound of xi with xi_barrier [m/s]
+	Vec3 gam{1.0, 1.0, 1.0};                    ///< weight of the position term with xi_barrier:
+	                                            ///< - gam (b^2 - xi^2) eps / (lp^2 - eps^2), V1 = sum gam/2 log(lp^2/(lp^2 - eps^2))
+	Vec3 sigb{0.0, 0.0, 0.0};                   ///< barrier part of the xi damping with xi_barrier (>= 0, 0: linear -sigma xi)
+	bool exmap_f{false};                        ///< exact_map: keep -f(Upsilon) in nu (legacy; the exact map already
+	                                            ///< cancels the gyroscopic terms, false: nu without f)
 
 	// applied-input model seen by the observers
 	double tau_mot{0.025};                      ///< motor time constant [s] (0: paper exact)
@@ -198,6 +208,12 @@ double barrierExt(double x, double l, double rho);
  * beyond; for xa <= l/sqrt(3) the slope beyond xa is <= 0 (zero at l/sqrt(3)).
  */
 void virtualControlExt(double x, double l, double k, double xa, double &alpha, double &dalpha);
+
+/**
+ * barrier factor b^2 - x^2 of the xi law for |x| <= rho b; beyond, the C1 positive continuation
+ * f0^2 / (f0 + 2 rho b (|x| - rho b)), f0 = (1 - rho^2) b^2 (decays to 0, never changes sign)
+ */
+double xiFactorExt(double x, double b, double rho);
 
 /**
  * Discrete predictor-corrector extended high-gain observer for three decoupled
@@ -322,6 +338,9 @@ public:
 
 	/** reset the attitude EHGO output estimate (host validation of the sdsim initial conditions) */
 	void resetAttitudeObserver(const Vec3 &y, const Vec3 &ydot, const Vec3 &d) { _att.reset(y, ydot, d); }
+
+	/** reset the position EHGO (host simulation of the ideal model, observer started at the true velocity) */
+	void resetPositionObserver(const Vec3 &y, const Vec3 &ydot, const Vec3 &d) { _pos.reset(y, ydot, d); }
 
 	/** keep Dv_hat = DU_hat = 0 (vehicle on the ground: contact forces are not disturbances to learn) */
 	void setHoldDisturbances(bool hold) { _hold_d = hold; }

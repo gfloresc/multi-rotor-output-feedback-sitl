@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Record the camera frames of the video runs (world blf_world_video from make_video_world.py, Gazebo server with
 # offscreen rendering on the GPU, real time, SITL instance 1).
-#   [VID=v1|v2] [BLF_GAMP=A] [BLF_WSPD=W] record_videos.sh <scenario of video_flight.py> [controllers]
-#   controllers: blf, px4 (= px4t, PX4 tuned), px4d (PX4 default); default: v1 "blf px4", v2 "blf px4t px4d"
+#   [VID=v1|v2|v3] [BLF_GAMP=A] [BLF_WSPD=W] record_videos.sh <scenario of video_flight.py> [controllers]
+#   controllers: blf, px4 (= px4t, PX4 tuned), px4d (PX4 default); default: v1 "blf px4", v2/v3 "blf px4t px4d"
+#   blf: airframe 4061 (law of the conference paper) in v1/v2, 4063 (xi-barrier law of the journal version) in v3
 #   BLF_GAMP/BLF_WSPD: gust amplitude and mean wind of the gust scenarios [m/s] (default 3 and 6)
 # Output: logs/video[/v2]/<scenario>_<ctrl>.ulg and .../frames_<scenario>_<ctrl>/ (JPEG + frames.csv, simulation time)
 set -e
@@ -18,7 +19,7 @@ mkdir -p "$OUT"
 source "$S/gpu_env.sh"
 python3 "$S/make_video_world.py" "$VID" > /dev/null
 for c in $CTRLS; do
-	case $c in blf) AF=4061 ;; px4|px4t|px4d) AF=4062 ;; *) echo "unknown controller $c"; exit 1 ;; esac
+	case $c in blf) [ "$VID" = v3 ] && AF=4063 || AF=4061 ;; px4|px4t|px4d) AF=4062 ;; *) echo "unknown controller $c"; exit 1 ;; esac
 	"$S/sitl_multi.sh" stop 1 > /dev/null
 	( source "$PX4/build/px4_sitl_default/rootfs/gz_env.sh" && GZ_PARTITION=blf_1 GZ_IP=127.0.0.1 setsid nohup env -u DISPLAY \
 		gz sim -s -r --headless-rendering --seed 70001 "$PX4/Tools/simulation/gz/worlds/blf_world_video.sdf" \

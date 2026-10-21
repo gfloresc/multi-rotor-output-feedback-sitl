@@ -121,6 +121,11 @@ void BlfControl::parametersUpdated()
 	P.tilt_yaw_tc = double(_param_tilt_yaw_tc.get());
 	P.safe_ext = _param_safe_ext.get() == 1;
 	P.safe_rho = double(_param_safe_rho.get());
+	P.xi_barrier = _param_xi_barrier.get() == 1;
+	P.b = Vec3(double(_param_b_x.get()), double(_param_b_y.get()), double(_param_b_z.get()));
+	P.gam = Vec3(double(_param_gam_x.get()), double(_param_gam_y.get()), double(_param_gam_z.get()));
+	P.sigb = Vec3(double(_param_sigb_x.get()), double(_param_sigb_y.get()), double(_param_sigb_z.get()));
+	P.exmap_f = _param_exmap_f.get() == 1;
 	P.comp = _param_comp.get() == 1;
 	P.comp_pos = (_param_comp_mask.get() & 1) != 0;
 	P.comp_att[0] = (_param_comp_mask.get() & 2) != 0;

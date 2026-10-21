@@ -402,6 +402,18 @@ PARAM_DEFINE_INT32(BLF_OBS_ALLOC, 1);
 PARAM_DEFINE_INT32(BLF_EXACT_MAP, 1);
 
 /**
+ * Keep f(Upsilon) in the attitude law with the exact torque map (legacy)
+ *
+ * With BLF_EXACT_MAP = 1 the map already cancels the gyroscopic terms, so the desired Euler-angle
+ * acceleration nu does not contain -f(Upsilon) (0). 1: nu keeps -f(Upsilon_hat) as in the campaign of
+ * airframe 4061 (uncancelled term).
+ *
+ * @boolean
+ * @group BLF Control
+ */
+PARAM_DEFINE_INT32(BLF_EXMAP_F, 0);
+
+/**
  * Roll/pitch setpoints at the measured heading
  *
  * The desired roll and pitch are computed from the thrust direction Rd3 = -u/|u| at the measured
@@ -461,6 +473,133 @@ PARAM_DEFINE_INT32(BLF_SAFE_EXT, 1);
  * @group BLF Control
  */
 PARAM_DEFINE_FLOAT(BLF_SAFE_RHO, 0.9f);
+
+/**
+ * Position law with the barrier on xi
+ *
+ * 1: barrier Lyapunov function on xi = e_v - alpha with bound BLF_B_* instead of the velocity barrier:
+ * u = -Dv_hat - g e_z + dv_d/dt + alpha_dot - xi rho - gamma (b^2 - xi^2) eps / (lp^2 - eps^2),
+ * rho = sigma + sigma^b xi^2 / (b^2 - xi^2), which gives dV/dt = -sum gamma k eps^2 - sum rho xi^2 / (b^2 - xi^2)
+ * and |e_v| < b + 2 k lp^3 / (3 sqrt(3)) (gamma: BLF_GAM_*, sigma^b: BLF_SIGB_*).
+ * With BLF_SAFE_EXT the damping term is continued beyond BLF_SAFE_RHO b by its tangent and the factor
+ * b^2 - xi^2 by a positive C1 decay.
+ * 0: law of the CDC paper (velocity barrier on BLF_MV_*, + alpha/2).
+ *
+ * @boolean
+ * @group BLF Control
+ */
+PARAM_DEFINE_INT32(BLF_XI_BARRIER, 0);
+
+/**
+ * Bound b of xi, x axis (BLF_XI_BARRIER)
+ *
+ * @unit m/s
+ * @min 0.01
+ * @max 20.0
+ * @decimal 3
+ * @group BLF Control
+ */
+PARAM_DEFINE_FLOAT(BLF_B_X, 1.0f);
+
+/**
+ * Bound b of xi, y axis (BLF_XI_BARRIER)
+ *
+ * @unit m/s
+ * @min 0.01
+ * @max 20.0
+ * @decimal 3
+ * @group BLF Control
+ */
+PARAM_DEFINE_FLOAT(BLF_B_Y, 1.0f);
+
+/**
+ * Bound b of xi, z axis (BLF_XI_BARRIER)
+ *
+ * @unit m/s
+ * @min 0.01
+ * @max 20.0
+ * @decimal 3
+ * @group BLF Control
+ */
+PARAM_DEFINE_FLOAT(BLF_B_Z, 1.0f);
+
+/**
+ * Weight gamma of the position term, x axis (BLF_XI_BARRIER)
+ *
+ * Position term - gamma (b^2 - xi^2) eps / (lp^2 - eps^2) of the xi-barrier law; linearized stiffness
+ * sigma k lp^2 + gamma b^2 / lp^2.
+ *
+ * @min 0.001
+ * @max 100.0
+ * @decimal 3
+ * @group BLF Control
+ */
+PARAM_DEFINE_FLOAT(BLF_GAM_X, 1.0f);
+
+/**
+ * Weight gamma of the position term, y axis (BLF_XI_BARRIER)
+ *
+ * Position term - gamma (b^2 - xi^2) eps / (lp^2 - eps^2) of the xi-barrier law; linearized stiffness
+ * sigma k lp^2 + gamma b^2 / lp^2.
+ *
+ * @min 0.001
+ * @max 100.0
+ * @decimal 3
+ * @group BLF Control
+ */
+PARAM_DEFINE_FLOAT(BLF_GAM_Y, 1.0f);
+
+/**
+ * Weight gamma of the position term, z axis (BLF_XI_BARRIER)
+ *
+ * Position term - gamma (b^2 - xi^2) eps / (lp^2 - eps^2) of the xi-barrier law; linearized stiffness
+ * sigma k lp^2 + gamma b^2 / lp^2.
+ *
+ * @min 0.001
+ * @max 100.0
+ * @decimal 3
+ * @group BLF Control
+ */
+PARAM_DEFINE_FLOAT(BLF_GAM_Z, 1.0f);
+
+/**
+ * Barrier damping sigma^b, x axis (BLF_XI_BARRIER)
+ *
+ * Damping - xi (sigma + sigma^b xi^2 / (b^2 - xi^2)) of the xi-barrier law (0: linear - sigma xi;
+ * sigma^b = sigma: - sigma b^2 xi / (b^2 - xi^2)).
+ *
+ * @min 0.0
+ * @max 100.0
+ * @decimal 3
+ * @group BLF Control
+ */
+PARAM_DEFINE_FLOAT(BLF_SIGB_X, 0.0f);
+
+/**
+ * Barrier damping sigma^b, y axis (BLF_XI_BARRIER)
+ *
+ * Damping - xi (sigma + sigma^b xi^2 / (b^2 - xi^2)) of the xi-barrier law (0: linear - sigma xi;
+ * sigma^b = sigma: - sigma b^2 xi / (b^2 - xi^2)).
+ *
+ * @min 0.0
+ * @max 100.0
+ * @decimal 3
+ * @group BLF Control
+ */
+PARAM_DEFINE_FLOAT(BLF_SIGB_Y, 0.0f);
+
+/**
+ * Barrier damping sigma^b, z axis (BLF_XI_BARRIER)
+ *
+ * Damping - xi (sigma + sigma^b xi^2 / (b^2 - xi^2)) of the xi-barrier law (0: linear - sigma xi;
+ * sigma^b = sigma: - sigma b^2 xi / (b^2 - xi^2)).
+ *
+ * @min 0.0
+ * @max 100.0
+ * @decimal 3
+ * @group BLF Control
+ */
+PARAM_DEFINE_FLOAT(BLF_SIGB_Z, 0.0f);
 
 /**
  * Disturbance compensation

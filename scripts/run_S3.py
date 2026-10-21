@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Scenario S3: robustness to wind (physical wind model of the BlfWrenchSystem plugin, BLF_WIND_*), same gains as
-S1/S2. Controllers: BLF paper (airframe 4061), BLF COMP=0 (4061), PX4 tuned (4062), PX4 default (4062, factory
+S1/S2. Controllers: BLF paper (airframe 4061, or --blf-airframe), BLF COMP=0 (4061), PX4 tuned (4062), PX4 default (4062, factory
 gains, only MPC_Z_VEL_MAX_DN 3 m/s). Cases: hover (BLF_SCEN 2) and
 the S1 helix (BLF_SCEN 1) without the synthetic S1 disturbances (BLF_DIST_SCALE 0). Wind lateral to the helix
 (BLF_WIND_DIR 90: toward +y). Every flight flies the four wind profiles in sequence: 3, 6, 9 m/s constant and
@@ -48,14 +48,15 @@ SETTLE = 7.0          # wind ramp (BLF_WIND_TC 1 s) and settling before every sc
 
 SAFE_EXT = None      # BLF_SAFE_EXT of the BLF controllers (None: firmware default)
 EXTRA = {}           # additional parameters of the BLF controllers (--param NAME=VALUE)
+BLF_AF = '4061'      # airframe of the BLF controllers (--blf-airframe; 4063: xi-barrier law)
 
 
 def controllers():
     px4 = st.gain_params(st.load_gains(os.path.join(ROOT, 'results', 'px4_tuned.json')))
     px4['MPC_Z_VEL_MAX_DN'] = 3.0
     ext = ({} if SAFE_EXT is None else {'BLF_SAFE_EXT': int(SAFE_EXT)}) | EXTRA
-    return {'BLF paper': ('4061', {'BLF_COMP': 1, 'BLF_OF': 1, **ext}),
-            'BLF COMP=0': ('4061', {'BLF_COMP': 0, 'BLF_OF': 1, **ext}),
+    return {'BLF paper': (BLF_AF, {'BLF_COMP': 1, 'BLF_OF': 1, **ext}),
+            'BLF COMP=0': (BLF_AF, {'BLF_COMP': 0, 'BLF_OF': 1, **ext}),
             'PX4 tuned': ('4062', px4),
             # factory PX4 (x500 defaults of airframe 4062: no gain set) except MPC_Z_VEL_MAX_DN (default 1.5 m/s,
             # below the descent of the helix)
@@ -237,6 +238,7 @@ def main():
     ap.add_argument('--instances', type=int, default=4)
     ap.add_argument('--tag', default='S3')
     ap.add_argument('--safe-ext', type=int, default=None, help='BLF_SAFE_EXT of the BLF controllers')
+    ap.add_argument('--blf-airframe', default='4061', help='airframe of the BLF controllers (4063: xi-barrier law)')
     ap.add_argument('--ctrls', default='', help='comma-separated subset of the controllers')
     ap.add_argument('--cases', default='', help='comma-separated subset of the cases (hover, helix)')
     ap.add_argument('--single', action='store_true', help='one wind profile per flight')
@@ -244,8 +246,9 @@ def main():
     ap.add_argument('--winds', default='', help="subset of the wind profiles, labels separated by ';' (e.g. '6 m/s;6 m/s + gusts')")
     ap.add_argument('--seed-base', type=int, default=None, help='simulation seed of job j: seed_base + j (retries + 100)')
     a = ap.parse_args()
-    global SAFE_EXT
+    global SAFE_EXT, BLF_AF
     SAFE_EXT = a.safe_ext
+    BLF_AF = a.blf_airframe
     EXTRA.update({k: bf.parse_value(v) for k, v in (kv.split('=') for kv in a.param)})
     if a.refly:
         refly(a)

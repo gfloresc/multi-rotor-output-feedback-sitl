@@ -32,7 +32,7 @@ from paths import ROOT
 from ulog_tools import load, vec
 
 LOGS = os.environ.get('BLF_VIDEO_LOGS', f'{ROOT}/logs/video/v2')
-OUT = f'{ROOT}/results/videos/v2'
+OUT = os.environ.get('BLF_VIDEO_OUT', f'{ROOT}/results/videos/v2')
 FPS = 30
 W, H, DPI = 1920, 1080, 100
 T0, T1 = -1.0, 8.5

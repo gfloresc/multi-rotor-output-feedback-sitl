@@ -105,6 +105,8 @@ param set-default BLF_TAU_MOT 0.020
 param set-default BLF_TAU_MOT_Y 0.0035
 param set-default BLF_PPRED 1
 param set-default BLF_SAT_VPRIO 1
+# campaign of airframes 4060/4061: -f(Upsilon_hat) kept in nu with the exact map (legacy behavior)
+param set-default BLF_EXMAP_F 1
 
 # ---- blf_control: gains for the x500 (bounds of the paper unchanged)
 param set-default BLF_K_X 3.060

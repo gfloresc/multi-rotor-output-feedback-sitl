@@ -1,0 +1,62 @@
+#!/bin/sh
+#
+# @name Gazebo x500 (thrust-to-weight 3.5, mocap-like position), blf_control with the barrier on xi
+#
+# @type Quadrotor
+#
+# @maintainer blf_control authors
+#
+# Airframe 4061 (model x500_blf_tw35, mocap-like EKF2, same vehicle model) with the position law of the journal
+# version: barrier Lyapunov function on xi = e_v - alpha (BLF_XI_BARRIER 1) with the position term weighted by
+# gamma and the damping -xi (sigma + sigma^b xi^2 / (b^2 - xi^2)), the exact map without -f(Upsilon) (BLF_EXMAP_F 0).
+#
+
+PX4_SIM_MODEL=${PX4_SIM_MODEL:=x500_blf_tw35}
+
+. ${R}etc/init.d-posix/airframes/4061_gz_x500_blf_tw35
+
+param set-default BLF_XI_BARRIER 1
+param set-default BLF_EXMAP_F 0
+
+# bounds: position lp (z: the S1 start e_p3(0) = 0.6 m at 55 % of the bound), velocity mv, and the xi bounds
+# b_i = mv_i - 2 k_i lp_i^3 / (3 sqrt 3)
+param set-default BLF_LP_X 0.2
+param set-default BLF_LP_Y 1.0
+param set-default BLF_LP_Z 1.1
+param set-default BLF_MV_X 1.0
+param set-default BLF_MV_Y 2.5
+param set-default BLF_MV_Z 1.4
+param set-default BLF_B_X 0.9985
+param set-default BLF_B_Y 2.2408
+param set-default BLF_B_Z 0.9229
+
+# gains: CMA-ES in SITL (scripts/sitl_tune.py, tags xi_tune_G then xi_tune_SB) on the worst RMS |e_p| of 3 flights of
+# S1 at scales 1.0 and 0.3 with every bound kept (hard constraint); sigma^b searched in [0, sigma]
+# (results/xi_tune/xi_tune_SB_best_gains.json; final set with sigma^b_z: results/xi_tune/xi_final_gains.json)
+param set-default BLF_K_X 0.4720
+param set-default BLF_K_Y 0.6734
+param set-default BLF_K_Z 0.9313
+param set-default BLF_SIG_X 8.0445
+param set-default BLF_SIG_Y 2.8718
+param set-default BLF_SIG_Z 1.2345
+param set-default BLF_SIGB_X 3.0366
+param set-default BLF_SIGB_Y 1.9041
+# sigma^b_z = sigma_z (search: 0.29): removes the losses of the helix with wind on the vehicle of mass x0.8
+# (scripts/run_m080_check.sh, variant c2) with the nominal vehicle unchanged
+param set-default BLF_SIGB_Z 1.2345
+param set-default BLF_GAM_X 1.6796
+param set-default BLF_GAM_Y 0.8206
+param set-default BLF_GAM_Z 0.6148
+param set-default BLF_KAP_R 5.0777
+param set-default BLF_KAP_P 2.7813
+param set-default BLF_KAP_Y 2.1299
+param set-default BLF_MU_R 81.29
+param set-default BLF_MU_P 18.22
+param set-default BLF_MU_Y 5.952
+param set-default BLF_WF 55.46
+param set-default BLF_WF_YAW 6.286
+param set-default BLF_FLT_VMAX 15.79
+param set-default BLF_FLT_AMAX_RP 351.2
+param set-default BLF_FLT_AMAX_Y 4.305
+param set-default BLF_EPS_A 0.1857
+param set-default BLF_EPS_B 0.02533
