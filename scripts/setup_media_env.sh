@@ -34,4 +34,16 @@ bb5d20f79b82599ec72983597437373a80f2d2085fa91fc144fd74e876a594db  Carlito-Bold.t
 b32928186c119599e03ca6a1ffc680fdcb7fac95772f4b95d989cf6cd3861517  Carlito-BoldItalic.ttf
 SUM
 )
-echo "OK: .venv-media, the Kokoro model in third_party/kokoro and the Carlito font in third_party/fonts"
+# Logos of the institutions of the authors (title and last slides), PNG renderings from Wikimedia Commons
+DEST="$ROOT/third_party/logos"
+URL="https://upload.wikimedia.org/wikipedia/commons/thumb"
+mkdir -p "$DEST"
+while read -r name path file; do
+	[ -f "$DEST/$name.png" ] || curl -sSL -A "Mozilla/5.0 (supplementary video)" -o "$DEST/$name.png" "$URL/$path/$file/1920px-$file.png"
+done <<'LOGOS'
+tamiu 6/6c Texas_A%26M_International_University_logo.svg
+vt 8/8f Virginia_Tech_logo.svg
+guelph d/d4 UofGLogo.png
+utd 9/98 Ut_dallas_univ_wordmark.svg
+LOGOS
+echo "OK: .venv-media, the Kokoro model in third_party/kokoro, the Carlito font in third_party/fonts and the logos in third_party/logos"

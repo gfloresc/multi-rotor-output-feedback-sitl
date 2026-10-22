@@ -2,23 +2,23 @@
 """Supplementary video of the journal paper (results/video_supp/supplementary_video.mp4, 1920x1080 at 30 fps).
 
 Segments, each written as its own mp4 in results/video_supp/:
-- 00_title: cover, a frame of the BLF flight of S1 (logs/video/v3/frames_s1_blf) with the title, authors and
-  institutions;
+- 00_title: title slide (title, authors with affiliations, logos of the institutions);
 - 01_setup: the controller and the PX4 SITL setup;
 - 02_s1: S1, helix with synthetic disturbances at scale 1.0;
 - 03_wind_card, 04_hover_gusts, 05_helix_gusts: hover and helix with 6 m/s wind and gusts of +-9 m/s;
 - 06_model_card, 07_helix_gusts_model: the same helix with mass x1.3 and inertia x1.2, controllers nominal;
-- 08_end: code.
-The flight segments are the comparison videos of results/videos/v3 (record_videos_v3.sh) without their title card,
-scaled under a header with the scenario and the medians of the journal campaign (videos/README.md). Narration:
-video_narration.py (results/video_supp/audio/); a segment shorter than its narration holds its last frame. Text in
-Carlito (third_party/fonts, scripts/setup_media_env.sh), dark cards and cover as in the Go2 video.
+- 08_end: code and the CDC version, with the logos.
+White slides in the style of a presentation (Carlito, a metric clone of Calibri: third_party/fonts,
+scripts/setup_media_env.sh). The logos of the institutions are downloaded from Wikimedia Commons into third_party/logos
+by setup_media_env.sh; the RAPTOR Lab logo is media/raptorlogo.png. The flight segments are the comparison videos of
+results/videos/v3 (record_videos_v3.sh) without their title card, under a header with the scenario and the medians
+of the journal campaign (videos/README.md). Narration: video_narration.py (results/video_supp/audio/); a segment
+shorter than its narration holds its last frame.
 
 usage: scripts/supplementary_video.py [--only 00,02] [--assemble-only]
 """
 import argparse
 import functools
-import glob
 import json
 import os
 import re
@@ -33,33 +33,35 @@ from paths import ROOT
 OUT = os.path.join(ROOT, 'results', 'video_supp')
 AUDIO = os.path.join(OUT, 'audio')
 CLIPS = os.path.join(ROOT, 'results', 'videos', 'v3')
-COVER_FRAMES = os.path.join(ROOT, 'logs', 'video', 'v3', 'frames_s1_blf')
-COVER_T = 61.5        # simulation time of the cover frame [s]: S1 helix flown, trail and reference drawn
+LOGOS = os.path.join(ROOT, 'third_party', 'logos')
+RAPTOR = os.path.join(ROOT, 'media', 'raptorlogo.png')
 CLIP_T0 = 3.0         # length of the title card of the v3 clips [s]
 W, H, FPS = 1920, 1080, 30
-DARK, ACCENT, LIGHT, GREY = (20, 22, 26), (90, 170, 255), (245, 245, 245), (185, 190, 198)
+WHITE, INK, TEXT, MUTED, BLUE, RULE = ((255, 255, 255), (28, 40, 64), (45, 48, 54), (110, 116, 126),
+                                       (0, 94, 184), (205, 210, 218))
 CARLITO = os.path.join(ROOT, 'third_party', 'fonts', 'carlito')
 FONTS = {'sans': 'Carlito-Regular.ttf', 'bold': 'Carlito-Bold.ttf', 'italic': 'Carlito-Italic.ttf'}
 FF = imageio_ffmpeg.get_ffmpeg_exe()
 
 TITLE = ('Output-Feedback Control of Multi-Rotor Vehicles with Predefined Error Bounds Under Large Disturbances: '
          'Theory and PX4 Software-in-the-Loop Validation')
-AUTHORS = 'Gerardo Flores, Almuatazbellah M. Boker,\nMohammad Al Janaideh, Mark W. Spong'
-INSTITUTIONS = ('Texas A&M International University, Virginia Tech,\n'
-                'University of Guelph, The University of Texas at Dallas')
+AUTHORS = [('Gerardo Flores', '1'), ('Almuatazbellah M. Boker', '2'), ('Mohammad Al Janaideh', '3'),
+           ('Mark W. Spong', '4')]
+AFFILIATIONS = [('1', 'Texas A&M International University'), ('2', 'Virginia Tech'), ('3', 'University of Guelph'),
+                ('4', 'The University of Texas at Dallas')]
 REPO = 'github.com/gfloresc/multi-rotor-output-feedback-sitl'
-CDC = 'Preliminary version: IEEE CDC 2025, doi:10.1109/CDC57313.2025.11312294'
+CDC = 'Preliminary version: IEEE Conference on Decision and Control (CDC) 2025, doi:10.1109/CDC57313.2025.11312294'
+# logos of the title and last slides, with their heights [px] for a similar visual weight
+LOGO_ROW = [('raptor', 124), ('tamiu.png', 108), ('vt.png', 70), ('guelph.png', 82), ('utd.png', 62)]
 
-# flight segments: clip, kicker, title, RMS of ||e_p|| [mm] (medians of the journal campaign: Proposed, PX4 tuned,
+# flight segments: clip, title, RMS of ||e_p|| [mm] (medians of the journal campaign: Proposed, PX4 tuned,
 # PX4 default) and number of runs per cell
 FLIGHTS = {
-    '02_s1': ('s1_comparison', 'Scenario S1', 'Helix under force and torque disturbances', (188, 438, 765), 6),
-    '04_hover_gusts': ('hover_gusts_comparison', 'Wind and gusts', 'Hover, 6 m/s wind with gusts of ±9 m/s',
-                       (27, 348, 322), 3),
-    '05_helix_gusts': ('helix_gusts_comparison', 'Wind and gusts', 'Helix, 6 m/s wind with gusts of ±9 m/s',
-                       (67, 301, 385), 3),
-    '07_helix_gusts_model': ('helix_gusts_model_comparison', 'Model error',
-                             'Helix with gusts, mass ×1.3 and inertia ×1.2', (118, 245, 373), 3),
+    '02_s1': ('s1_comparison', 'S1: helix under force and torque disturbances', (188, 438, 765), 6),
+    '04_hover_gusts': ('hover_gusts_comparison', 'Hover with 6 m/s wind and gusts of ±9 m/s', (27, 348, 322), 3),
+    '05_helix_gusts': ('helix_gusts_comparison', 'Helix with 6 m/s wind and gusts of ±9 m/s', (67, 301, 385), 3),
+    '07_helix_gusts_model': ('helix_gusts_model_comparison', 'Helix with gusts, mass ×1.3 and inertia ×1.2',
+                             (118, 245, 373), 3),
 }
 ORDER = ['00_title', '01_setup', '02_s1', '03_wind_card', '04_hover_gusts', '05_helix_gusts', '06_model_card',
          '07_helix_gusts_model', '08_end']
@@ -68,16 +70,6 @@ ORDER = ['00_title', '01_setup', '02_s1', '03_wind_card', '04_hover_gusts', '05_
 @functools.lru_cache(maxsize=None)
 def font(key, size):
     return ImageFont.truetype(os.path.join(CARLITO, FONTS[key]), int(size))
-
-
-def spaced(d, xy, s, size, fill, track=4, key='bold'):
-    """Letter-spaced capitals (section kicker); returns its width."""
-    x, y = xy
-    f = font(key, size)
-    for ch in s.upper():
-        d.text((x, y), ch, font=f, fill=fill)
-        x += d.textlength(ch, font=f) + track
-    return x - xy[0]
 
 
 def wrap(d, text, key, size, width):
@@ -90,7 +82,55 @@ def wrap(d, text, key, size, width):
             cur = w
         else:
             cur = cand
-    return '\n'.join(lines + [cur])
+    return lines + [cur]
+
+
+def centered(d, y, text, key, size, fill):
+    d.text(((W - d.textlength(text, font=font(key, size))) / 2, y), text, font=font(key, size), fill=fill)
+
+
+def runs_width(d, runs, size):
+    """Width of a line of (text, superscript) runs."""
+    return sum(d.textlength(t, font=font('sans', size)) + d.textlength(s, font=font('sans', 0.6 * size)) for t, s in runs)
+
+
+def draw_runs(d, x, y, runs, size, fill):
+    """Text with superscripts (author affiliations) from (text, superscript) runs."""
+    for t, s in runs:
+        d.text((x, y), t, font=font('sans', size), fill=fill)
+        x += d.textlength(t, font=font('sans', size))
+        if s:
+            d.text((x + 1, y - 0.12 * size), s, font=font('sans', 0.6 * size), fill=fill)
+            x += d.textlength(s, font=font('sans', 0.6 * size)) + 1
+
+
+@functools.lru_cache(maxsize=None)
+def logo(name, height):
+    """A logo scaled to a height: the institutions cropped to their visible part; RAPTOR Lab (drawn on black) as a
+    dark rounded tile."""
+    if name == 'raptor':
+        im = Image.open(RAPTOR).convert('RGB').crop((150, 180, 1104, 1110))
+        im = im.resize((int(height * im.width / im.height), height), Image.LANCZOS).convert('RGBA')
+        mask = Image.new('L', im.size, 0)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, im.width - 1, im.height - 1), radius=height // 8, fill=255)
+        im.putalpha(mask)
+        return im
+    im = Image.open(os.path.join(LOGOS, name)).convert('RGBA')
+    im = im.crop(im.getchannel('A').point(lambda a: 255 if a > 8 else 0).getbbox())
+    return im.resize((int(height * im.width / im.height), height), Image.LANCZOS)
+
+
+def logo_row(im, yc, gap=72):
+    """The logos of RAPTOR Lab and of the four institutions, centered on one row (center height yc), under a
+    thin rule."""
+    tiles = [logo(n, h) for n, h in LOGO_ROW]
+    total = sum(t.width for t in tiles) + gap * (len(tiles) - 1)
+    d = ImageDraw.Draw(im)
+    d.line((160, yc - 110, W - 160, yc - 110), fill=RULE, width=2)
+    x = (W - total) // 2
+    for t in tiles:
+        im.alpha_composite(t, (x, yc - t.height // 2))
+        x += t.width + gap
 
 
 class Writer:
@@ -123,11 +163,11 @@ def media_duration(path):
 
 
 def fade(img, a):
-    return (np.asarray(DARK, float) + (np.asarray(img, float)[..., :3] - DARK) * a).astype(np.uint8)
+    return (255.0 + (np.asarray(img, float)[..., :3] - 255.0) * a).astype(np.uint8)
 
 
 def write_still(name, im, seconds, ramp=0.5):
-    """A still with fades from and to the dark background, held as long as its narration needs."""
+    """A still with fades from and to white, held as long as its narration needs."""
     base = np.asarray(im.convert('RGB'))
     wr = Writer(os.path.join(OUT, f'{name}.mp4'))
     n, nf = int(max(seconds, narration_length(name)) * FPS), int(ramp * FPS)
@@ -136,47 +176,62 @@ def write_still(name, im, seconds, ramp=0.5):
     wr.close()
 
 
-def card(name, kicker, title, body='', seconds=4.0, extra=None):
-    """Dark section card: letter-spaced kicker, title, body text; `extra` in the accent colour."""
-    im = Image.new('RGB', (W, H), DARK)
+def slide(name, title, bullets, seconds=4.0, note=None):
+    """Presentation slide: title at the top left, bullet points, an optional note at the bottom."""
+    im = Image.new('RGBA', (W, H), (*WHITE, 255))
     d = ImageDraw.Draw(im)
-    x, y = 260, 300
-    d.rectangle((x, y, x + 60, y + 4), fill=ACCENT)
-    spaced(d, (x, y + 30), kicker, 22, ACCENT)
-    d.multiline_text((x, y + 80), title, font=font('sans', 64), fill=LIGHT, spacing=16)
-    y += 80 + 90 * (title.count('\n') + 1) + 20
-    if extra:
-        d.text((x, y), extra, font=font('sans', 40), fill=ACCENT)
-        y += 80
-    if body:
-        d.multiline_text((x, y), body, font=font('sans', 32), fill=GREY, spacing=14)
+    x = 160
+    d.text((x, 150), title, font=font('bold', 66), fill=INK)
+    y = 310
+    for b in bullets:
+        lines = wrap(d, b, 'sans', 40, W - 2 * x - 60)
+        d.ellipse((x + 4, y + 18, x + 16, y + 30), fill=BLUE)
+        for ln in lines:
+            d.text((x + 44, y), ln, font=font('sans', 40), fill=TEXT)
+            y += 56
+        y += 30
+    if note:
+        d.text((x, H - 170), note, font=font('italic', 32), fill=MUTED)
     write_still(name, im, seconds)
 
 
 def cover(name, seconds=6.0):
-    """Cover: the BLF flight of S1 on the right under a dark gradient; title, authors and institutions."""
-    frames = sorted(glob.glob(os.path.join(COVER_FRAMES, '*.jpg')))
-    f = min(frames, key=lambda p: abs(int(os.path.basename(p)[:15]) / 1e9 - COVER_T))
-    shot = Image.open(f).convert('RGB')                  # 960x1080, camera of the BLF panel
-    im = Image.new('RGBA', (W, H), (*DARK, 255))
-    x0 = W - shot.width
-    im.paste(shot, (x0, 0))
-    grad = np.zeros((H, W, 4), np.uint8)
-    grad[..., :3] = DARK
-    u = np.clip((np.arange(W) - x0) / 720.0, 0, 1)
-    grad[..., 3] = ((1 - u * u * (3 - 2 * u)) * 255).astype(np.uint8)[None, :]   # smoothstep into the shot
-    im.alpha_composite(Image.fromarray(grad))
+    """Title slide: title, authors with affiliations, 'Supplementary video', logos at the bottom."""
+    im = Image.new('RGBA', (W, H), (*WHITE, 255))
     d = ImageDraw.Draw(im)
-    x, w = 120, 800
-    d.rectangle((x, 220, x + 60, 224), fill=ACCENT)
-    title = wrap(d, TITLE, 'sans', 52, w)
-    d.multiline_text((x, 252), title, font=font('sans', 52), fill=LIGHT, spacing=14)
-    y = 252 + 66 * (title.count('\n') + 1) + 46
-    d.multiline_text((x, y), AUTHORS, font=font('bold', 34), fill=LIGHT, spacing=10)
-    y += 2 * 46 + 26
-    d.multiline_text((x, y), INSTITUTIONS, font=font('sans', 28), fill=GREY, spacing=10)
-    spaced(d, (x, y + 2 * 40 + 60), 'Supplementary video', 20, ACCENT)
+    y = 190
+    for ln in wrap(d, TITLE, 'bold', 64, 1500):
+        centered(d, y, ln, 'bold', 64, INK)
+        y += 82
+    y += 50
+    runs = []
+    for k, (n, s) in enumerate(AUTHORS):
+        runs.append((n, s))
+        if k < len(AUTHORS) - 1:
+            runs.append((',  ', ''))
+    draw_runs(d, (W - runs_width(d, runs, 40)) / 2, y, runs, 40, TEXT)
+    y += 66
+    aff = []
+    for k, (s, n) in enumerate(AFFILIATIONS):
+        aff.append(('', s))
+        aff.append((n + ('     ' if k < len(AFFILIATIONS) - 1 else ''), ''))
+    draw_runs(d, (W - runs_width(d, aff, 30)) / 2, y, aff, 30, MUTED)
+    y += 90
+    centered(d, y, 'Supplementary video', 'italic', 34, BLUE)
+    logo_row(im, H - 140)
     write_still(name, im, seconds, ramp=0.6)
+
+
+def end(name, seconds=5.0):
+    """Last slide: code, the CDC version and the logos."""
+    im = Image.new('RGBA', (W, H), (*WHITE, 255))
+    d = ImageDraw.Draw(im)
+    centered(d, 230, 'Code and simulation setup', 'bold', 66, INK)
+    centered(d, 340, 'PX4 module, SITL scripts and Gazebo models', 'sans', 40, TEXT)
+    centered(d, 410, REPO, 'sans', 40, BLUE)
+    centered(d, 520, CDC, 'sans', 30, MUTED)
+    logo_row(im, H - 140)
+    write_still(name, im, seconds)
 
 
 def clip_frames(path):
@@ -193,30 +248,22 @@ def clip_frames(path):
 
 
 def flight(name):
-    """A v3 comparison clip scaled under a header: scenario, and the RMS medians of the three controllers."""
-    clip, kicker, title, rms, runs = FLIGHTS[name]
+    """A v3 comparison clip under a header: the scenario, and below it the RMS medians of the controllers."""
+    clip, title, rms, runs = FLIGHTS[name]
     s = 0.88
     cw, ch = int(W * s), int(H * s)
-    cx, cy = (W - cw) // 2, H - ch - 6
-    head = Image.new('RGB', (W, H), DARK)
+    cx, cy = (W - cw) // 2, H - ch - 14
+    head = Image.new('RGB', (W, H), WHITE)
     d = ImageDraw.Draw(head)
-    d.rectangle((cx, 22, cx + 60, 25), fill=ACCENT)
-    spaced(d, (cx, 34), kicker, 18, ACCENT)
-    d.text((cx, 62), title, font=font('sans', 38), fill=LIGHT)
-    right = cx + cw
-    lab = f'RMS position error, median of {runs} runs'
-    f18 = font('bold', 18)
-    lw = sum(d.textlength(c, font=f18) + 4 for c in lab.upper())
-    spaced(d, (right - lw, 34), lab, 18, GREY)
-    parts = [('Proposed', rms[0], ACCENT), ('PX4 tuned', rms[1], LIGHT), ('PX4 default', rms[2], LIGHT)]
-    f = font('sans', 34)
-    txt = [f'{n}  {v} mm' for n, v, _ in parts]
-    gap = 44
-    tw = sum(d.textlength(t, font=f) for t in txt) + gap * (len(txt) - 1)
-    x = right - tw
-    for t, (_, _, c) in zip(txt, parts):
-        d.text((x, 64), t, font=f, fill=c)
-        x += d.textlength(t, font=f) + gap
+    d.text((cx, 12), title, font=font('bold', 44), fill=INK)
+    runs_txt = [(f'RMS position error, median of {runs} runs:', MUTED, 'sans')] + [
+        (f'{n} {v} mm', c, k) for n, v, c, k in (('Proposed', rms[0], BLUE, 'bold'), ('PX4 tuned', rms[1], TEXT, 'sans'),
+                                                 ('PX4 default', rms[2], TEXT, 'sans'))]
+    x = cx
+    for t, c, k in runs_txt:
+        d.text((x, 66), t, font=font(k, 31), fill=c)
+        x += d.textlength(t, font=font(k, 31)) + 34
+    d.rectangle((cx - 2, cy - 2, cx + cw + 1, cy + ch + 1), outline=RULE, width=2)
     base = np.asarray(head).copy()
     wr = Writer(os.path.join(OUT, f'{name}.mp4'))
     nf = int(0.4 * FPS)
@@ -264,23 +311,24 @@ def main():
     if want('00'):
         cover('00_title')
     if want('01'):
-        card('01_setup', 'PX4 software-in-the-loop', 'The controller inside the autopilot',
-             'Barrier Lyapunov functions bound the position, velocity and attitude errors; extended\n'
-             'high-gain observers estimate velocities and disturbances from position and attitude.\n'
-             'It runs as a PX4 module in place of the position and attitude controllers, with the PX4\n'
-             'estimator and control allocator, on an x500 quadrotor in Gazebo, in real time.\n\n'
-             'Compared with the PX4 cascade: tuned with the same protocol, and with factory gains.\n'
-             'In the flights: green, the reference; orange, the path of the vehicle.', 6.0)
+        slide('01_setup', 'The controller inside the autopilot', [
+            'Barrier Lyapunov functions keep the position, velocity and attitude errors within bounds chosen '
+            'by the designer',
+            'Extended high-gain observers estimate the velocities and the disturbances from position and attitude',
+            'It runs as a PX4 module in place of the position and attitude controllers, with the PX4 estimator '
+            'and control allocator, on an x500 quadrotor in Gazebo, in real time',
+            'Compared with the PX4 cascade, tuned with the same protocol and with its factory gains'],
+            6.0, note='In the flights: green, the reference; orange, the path of the vehicle.')
     if want('03'):
-        card('03_wind_card', 'Wind and gusts', 'Wind from the simulator',
-             'No synthetic disturbances: a mean wind of 6 m/s, lateral to the helix,\n'
-             'with three 1-cosine gusts of ±9 m/s')
+        slide('03_wind_card', 'Wind and gusts', [
+            'No synthetic disturbances: the wind comes from the simulator',
+            'Mean wind of 6 m/s, lateral to the helix, with three 1-cosine gusts of ±9 m/s'])
     if want('06'):
-        card('06_model_card', 'Model error', 'Heavier vehicle, nominal controllers',
-             'Mass ×1.3 and inertia ×1.2 in the simulator; every controller\n'
-             'keeps its nominal parameters')
+        slide('06_model_card', 'Model error', [
+            'Mass ×1.3 and inertia ×1.2 in the simulator',
+            'Every controller keeps its nominal parameters'])
     if want('08'):
-        card('08_end', 'Code', 'PX4 module, SITL scripts and Gazebo models', CDC, 5.0, extra=REPO)
+        end('08_end')
     for name in FLIGHTS:
         if want(name):
             flight(name)
