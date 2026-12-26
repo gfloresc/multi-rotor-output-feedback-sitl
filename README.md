@@ -1,10 +1,12 @@
 # PX4 SITL implementation of the BLF output-feedback controller
 
+**Video of the flights:** <https://youtu.be/yk2MvYpCjFY>
+
 Paper, supplementary material and Simulink simulations: [gfloresc/multi-rotor-output-feedback](https://github.com/gfloresc/multi-rotor-output-feedback).
 
 This repository holds the PX4 software-in-the-loop (SITL) implementation and evaluation of the controller of the
 journal paper *"Output-Feedback Control of Multi-Rotor Vehicles with Predefined Error Bounds Under Large
-Disturbances: Theory and PX4 Software-in-the-Loop Validation"*, an extension of the CDC 2025 paper *"Robust Output
+Disturbances"*, an extension of the CDC 2025 paper *"Robust Output
 Feedback Control with Predefined State Boundaries for Multi-Rotor Systems"*
 ([doi:10.1109/CDC57313.2025.11312294](https://doi.org/10.1109/CDC57313.2025.11312294)):
 - barrier Lyapunov function (BLF) position and attitude control, with the velocity bound enforced through a barrier on
@@ -23,6 +25,7 @@ PX4 multicopter cascade, both with its factory gains and with tuned gains.
 | folder | content |
 |---|---|
 | `px4/blf_control/` | the PX4 module (controller, observers, reference and disturbance generators, parameters) |
+| `px4/px4_v1.17.0_blf_control.patch` | all the changes to PX4 v1.17.0, applied by `setup.sh` |
 | `px4/msg/` | uORB messages of the module (`blf_debug`, `blf_wrench`, `blf_aero`) |
 | `px4/airframes/` | SITL airframes 4060–4063 and the start-up script `rc.mc_blf_apps` |
 | `gazebo/plugins/` | Gazebo plugins `BlfWrenchSystem` (disturbance wrench and wind model) and `BlfVideoSystem` (videos) |
@@ -35,27 +38,28 @@ PX4 multicopter cascade, both with its factory gains and with tuned gains.
 | `paper/OFQ_journal.pdf` | the journal paper (manuscript) |
 | `videos/` | supplementary video (MP4): Proposed (BLF) vs PX4 (tuned) vs PX4 (default), see [Video](#video) |
 
-The folders `px4/` and `gazebo/` are copies for reading. The buildable code lives in the PX4 fork below; everything under `px4/` and
-`gazebo/` is identical to it.
+The folders `px4/` and `gazebo/` are copies for reading. The code that is built comes from the patch and from
+the Gazebo models repository below, and these copies are identical to it.
 
-## PX4 fork
+## Building
 
-The module is built from a fork of PX4-Autopilot, on the branch `blf-output-feedback`, based on PX4 v1.17.0. Its
-Gazebo models and worlds live in a fork of PX4-gazebo-models, which the fork includes as the submodule
-`Tools/simulation/gz`. Both forks are private, so cloning needs a GitHub account with access (for example after
-`gh auth login`).
+The module is built inside PX4 v1.17.0. The patch `px4/px4_v1.17.0_blf_control.patch` holds all the changes to PX4, and
+the Gazebo models and worlds are in
+[gfloresc/PX4-gazebo-models](https://github.com/gfloresc/PX4-gazebo-models), which the patch sets as the submodule
+`Tools/simulation/gz`.
 
 ```bash
-git clone --branch blf-output-feedback --recurse-submodules https://github.com/gfloresc/PX4-Autopilot.git
-cd PX4-Autopilot
-bash ./Tools/setup/ubuntu.sh        # PX4 dependencies, once (see the PX4 documentation)
-make px4_sitl_default               # builds PX4, the blf_control module and the Gazebo plugins
+git clone https://github.com/gfloresc/multi-rotor-output-feedback-sitl.git
+cd multi-rotor-output-feedback-sitl
+./setup.sh
 ```
 
-`./setup.sh` does the same: it clones the fork into `PX4-Autopilot/` at the root of this repository, where the
-scripts look for it, and builds it. Otherwise set `PX4_DIR` to an existing checkout.
+`setup.sh` clones PX4 v1.17.0 into `PX4-Autopilot/`, where the scripts look for it, applies the patch, gets the
+submodules and builds the SITL target. PX4 needs its dependencies once: `bash PX4-Autopilot/Tools/setup/ubuntu.sh`
+(see the PX4 documentation), and then run `./setup.sh` again. To use another checkout with the patch applied, set
+`PX4_DIR` to it.
 
-Changes of the fork with respect to v1.17.0:
+Changes with respect to v1.17.0:
 - the `blf_control` module and its messages;
 - airframes 4060–4063, the vehicle types `mc_blf` and `mc_blf_px4`, and a logger poll topic per airframe;
 - in `gz_bridge`, forwarding of the disturbance wrench, wind and visualization data, odometry noise and a

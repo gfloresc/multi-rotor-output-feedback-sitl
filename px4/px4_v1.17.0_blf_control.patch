@@ -1,0 +1,5332 @@
+diff --git a/.gitmodules b/.gitmodules
+index 4061b65c11544c401aaf345459027fafef93014d..0d3de2b9ef1d9bcb20990ff830f09482eb06b5c8 100644
+--- a/.gitmodules
++++ b/.gitmodules
+@@ -74,8 +74,8 @@
+ 	branch = px4
+ [submodule "Tools/simulation/gz"]
+ 	path = Tools/simulation/gz
+-	url = https://github.com/PX4/PX4-gazebo-models.git
+-	branch = main
++	url = https://github.com/gfloresc/PX4-gazebo-models.git
++	branch = blf-output-feedback
+ [submodule "boards/modalai/voxl2/libfc-sensor-api"]
+ 	path = boards/modalai/voxl2/libfc-sensor-api
+ 	url = https://gitlab.com/voxl-public/voxl-sdk/core-libs/libfc-sensor-api.git
+diff --git a/ROMFS/px4fmu_common/init.d-posix/airframes/4060_gz_x500_blf b/ROMFS/px4fmu_common/init.d-posix/airframes/4060_gz_x500_blf
+new file mode 100755
+index 0000000000000000000000000000000000000000..102992eff26bc47eb6b147a2bf5b192154babbab
+--- /dev/null
++++ b/ROMFS/px4fmu_common/init.d-posix/airframes/4060_gz_x500_blf
+@@ -0,0 +1,140 @@
++#!/bin/sh
++#
++# @name Gazebo x500 flown by blf_control
++#
++# @type Quadrotor
++#
++# @maintainer blf_control authors
++#
++# Gazebo x500 controlled exclusively by the robust output-feedback controller with
++# predefined state boundaries (BLF + EHGO, module blf_control). No standard PX4
++# control law is started (see rc.mc_blf_apps). The vehicle is flown in Offboard
++# mode (thrust_and_torque) from arming to disarming, takeoff and landing included.
++#
++
++. ${R}etc/init.d/rc.mc_defaults
++
++# only blf_control, control_allocator, land_detector (and the hover thrust estimator) (rc.mc_blf_apps)
++set VEHICLE_TYPE mc_blf
++
++PX4_SIMULATOR=${PX4_SIMULATOR:=gz}
++PX4_GZ_WORLD=${PX4_GZ_WORLD:=blf_world}
++PX4_SIM_MODEL=${PX4_SIM_MODEL:=x500_blf}
++# heading north at spawn (NED yaw 0 = heading of x_d): ENU yaw +90 deg; z as in the model
++PX4_GZ_MODEL_POSE=${PX4_GZ_MODEL_POSE:="0,0,0.24,0,0,1.5707963"}
++
++param set-default SIM_GZ_EN 1
++# magnetometer from PX4 sensor_mag_sim (ground-truth attitude + WMM): the gz-sim 8 magnetometer frame
++# is only handled correctly for a level vehicle (tilt-dependent EKF yaw error)
++param set-default SENS_EN_MAGSIM 1
++
++# Allocation: rotor geometry of the Gazebo model (x500_base SDF: rotors at +-0.174 m, moment
++# constant 0.016 m, maximum rotor thrust motorConstant * maxRotVelocity^2 = 8.54858 N), so that the
++# allocator effectiveness equals the physical one (scripts/normalization.py). 4001 uses 0.13/0.22 m,
++# KM 0.05, CT 6.5 (roll -> yaw coupling of 0.27 N m per unit roll command).
++param set-default CA_AIRFRAME 0
++param set-default CA_ROTOR_COUNT 4
++param set-default CA_ROTOR0_PX 0.174
++param set-default CA_ROTOR0_PY 0.174
++param set-default CA_ROTOR0_KM 0.016
++param set-default CA_ROTOR0_CT 8.54858
++param set-default CA_ROTOR1_PX -0.174
++param set-default CA_ROTOR1_PY -0.174
++param set-default CA_ROTOR1_KM 0.016
++param set-default CA_ROTOR1_CT 8.54858
++param set-default CA_ROTOR2_PX 0.174
++param set-default CA_ROTOR2_PY -0.174
++param set-default CA_ROTOR2_KM -0.016
++param set-default CA_ROTOR2_CT 8.54858
++param set-default CA_ROTOR3_PX -0.174
++param set-default CA_ROTOR3_PY 0.174
++param set-default CA_ROTOR3_KM -0.016
++param set-default CA_ROTOR3_CT 8.54858
++
++# ESC mapping: rotor speed command = SIM_GZ_EC_MAX * sqrt(u) (THR_MDL_FAC = 1), so that the rotor
++# thrust (motorConstant * w^2) is linear in the allocator output u
++param set-default SIM_GZ_EC_FUNC1 101
++param set-default SIM_GZ_EC_FUNC2 102
++param set-default SIM_GZ_EC_FUNC3 103
++param set-default SIM_GZ_EC_FUNC4 104
++param set-default SIM_GZ_EC_MIN1 0
++param set-default SIM_GZ_EC_MIN2 0
++param set-default SIM_GZ_EC_MIN3 0
++param set-default SIM_GZ_EC_MIN4 0
++param set-default SIM_GZ_EC_MAX1 1000
++param set-default SIM_GZ_EC_MAX2 1000
++param set-default SIM_GZ_EC_MAX3 1000
++param set-default SIM_GZ_EC_MAX4 1000
++param set-default THR_MDL_FAC 1.0
++# idle rotor speed is 0 with this mapping: the ESC arming check (spinning feedback) would fail
++param set-default FD_ESCS_EN 0
++
++# hover thrust m g / BLF_FMAX = 2.0643 * 9.80665 / 34.194 (land detector, hover thrust estimator)
++param set-default MPC_THR_HOVER 0.592
++
++# the Gazebo navsat sensor has no latency (the default 110 ms makes the EKF fuse the GPS at the wrong
++# delayed time: ~20 ms position lag during manoeuvres); as the SIH airframes
++param set-default EKF2_GPS_DELAY 0
++
++# 1 kHz control: gyro, IMU integration and EKF output predictor (vehicle_attitude) at the IMU rate
++param set-default IMU_GYRO_RATEMAX 1000
++param set-default IMU_INTEG_RATE 1000
++
++# no RC / GCS failsafes during the automated experiments
++param set-default COM_RC_IN_MODE 4
++param set-default NAV_DLL_ACT 0
++param set-default NAV_RCL_ACT 0
++
++# ---- blf_control: vehicle model (scripts/normalization.py on the x500 SDF with the geometry above)
++param set-default BLF_MASS 2.0643
++param set-default BLF_JXX 0.02384
++param set-default BLF_JYY 0.02394
++param set-default BLF_JZZ 0.04400
++param set-default BLF_FMAX 34.194
++param set-default BLF_TQMAX_X 4.2072
++param set-default BLF_TQMAX_Y 4.2072
++param set-default BLF_TQMAX_Z 0.5471
++
++# ---- blf_control: x500 options: observers see the allocator output (BLF_OBS_ALLOC, default 1),
++# position predicted
++# between samples, vertical priority in the thrust saturation, command filter limited to the x500
++# angular-acceleration authority
++# applied-input model identified with torque/thrust steps in hover (scripts/identify_motor.py):
++# roll/pitch/thrust 1-3 ms delay + 17-19.5 ms first order -> 0.020 s; yaw torque 3.5 ms
++param set-default BLF_TAU_MOT 0.020
++param set-default BLF_TAU_MOT_Y 0.0035
++param set-default BLF_PPRED 1
++param set-default BLF_SAT_VPRIO 1
++# campaign of airframes 4060/4061: -f(Upsilon_hat) kept in nu with the exact map (legacy behavior)
++param set-default BLF_EXMAP_F 1
++
++# ---- blf_control: gains for the x500 (bounds of the paper unchanged)
++param set-default BLF_K_X 3.060
++param set-default BLF_K_Y 0.4331
++param set-default BLF_K_Z 1.048
++param set-default BLF_SIG_X 10.19
++param set-default BLF_SIG_Y 5.041
++param set-default BLF_SIG_Z 8.542
++param set-default BLF_KAP_R 1.042
++param set-default BLF_KAP_P 0.7196
++param set-default BLF_KAP_Y 0.4578
++param set-default BLF_MU_R 12.30
++param set-default BLF_MU_P 24.14
++param set-default BLF_MU_Y 1.498
++param set-default BLF_WF 32.80
++param set-default BLF_WF_YAW 1.439
++param set-default BLF_FLT_VMAX 59.7
++param set-default BLF_FLT_AMAX_RP 168.8
++param set-default BLF_FLT_AMAX_Y 9.21
++param set-default BLF_EPS_A 0.2069
++param set-default BLF_EPS_B 0.05438
++param set-default BLF_TILT_MAX 26.4
++param set-default BLF_T_MAX 33.12
++param set-default BLF_U3_MIN 2.07
++
++# log controller-relevant topics at full rate (default profile + blf topics in logged_topics.cpp)
++param set-default SDLOG_PROFILE 1
++# one log per flight (arm to disarm)
++param set-default SDLOG_MODE 0
++# log synchronously with blf_control (every controller sample, 1 kHz)
++set LOGGER_POLL_TOPIC blf_debug
+diff --git a/ROMFS/px4fmu_common/init.d-posix/airframes/4060_gz_x500_blf.post b/ROMFS/px4fmu_common/init.d-posix/airframes/4060_gz_x500_blf.post
+new file mode 100644
+index 0000000000000000000000000000000000000000..d6c1962844f5c23167c7bd4d399db6e19498ccbb
+--- /dev/null
++++ b/ROMFS/px4fmu_common/init.d-posix/airframes/4060_gz_x500_blf.post
+@@ -0,0 +1,3 @@
++# px4-rc.simulator (sourced after the airframe) sets IMU_INTEG_RATE 250: restore 1 kHz so that
++# vehicle_imu, the EKF2 output predictor and vehicle_attitude (blf_control trigger) run at the IMU rate
++param set-default IMU_INTEG_RATE 1000
+diff --git a/ROMFS/px4fmu_common/init.d-posix/airframes/4061_gz_x500_blf_tw35 b/ROMFS/px4fmu_common/init.d-posix/airframes/4061_gz_x500_blf_tw35
+new file mode 100755
+index 0000000000000000000000000000000000000000..e831fe8173833c85af5eb6114399b00c1b19adf1
+--- /dev/null
++++ b/ROMFS/px4fmu_common/init.d-posix/airframes/4061_gz_x500_blf_tw35
+@@ -0,0 +1,108 @@
++#!/bin/sh
++#
++# @name Gazebo x500 (thrust-to-weight 3.5, mocap-like position) flown by blf_control
++#
++# @type Quadrotor
++#
++# @maintainer blf_control authors
++#
++# Airframe 4060 (blf_control, offboard thrust_and_torque from arming to disarming) on the model
++# x500_blf_tw35: same mass, inertia, geometry and rotor dynamics as x500_blf, rotors 2.07 times more
++# powerful (motorConstant 8.54858e-6 -> 1.771347e-5: thrust-to-weight 1.69 -> 3.5). Position and yaw
++# from an external-vision source that mimics motion capture (Gazebo pose of base_link at 200 Hz from the
++# gz OdometryPublisher, 3 mm white noise per axis added by gz_bridge); no GPS, no magnetometer, no
++# barometer fusion.
++#
++
++PX4_SIM_MODEL=${PX4_SIM_MODEL:=x500_blf_tw35}
++
++. ${R}etc/init.d-posix/airframes/4060_gz_x500_blf
++
++# Allocation: maximum rotor thrust motorConstant * maxRotVelocity^2 = 1.771347e-5 * 1000^2 = 17.71347 N
++# (geometry and moment constant as in 4060)
++param set-default CA_ROTOR0_CT 17.71347
++param set-default CA_ROTOR1_CT 17.71347
++param set-default CA_ROTOR2_CT 17.71347
++param set-default CA_ROTOR3_CT 17.71347
++
++# hover thrust m g / BLF_FMAX = 2.0643 * 9.80665 / 70.854 (land detector, hover thrust estimator)
++param set-default MPC_THR_HOVER 0.2857
++
++# ---- mocap-like state estimation: EKF2 fuses the external-vision pose (gz_bridge -> vehicle_visual_odometry)
++# position noise of the source: 3 mm (1 sigma) per axis
++param set-default SIM_GZ_ODOM_PN 0.003
++# horizontal + vertical position and yaw; vision is the height reference
++param set-default EKF2_EV_CTRL 11
++param set-default EKF2_HGT_REF 3
++# the odometry is time-stamped on arrival in lockstep: no delay. Fusion horizon 20 ms instead of 200 ms
++# (EKF2 raises EKF2_DELAY_MAX to the largest EKF2_*_DELAY, used or not: the airspeed default is 100 ms):
++# the output predictor integrates the IMU over a shorter horizon (S1 estimation error 14-17 -> ~5 mm RMS)
++param set-default EKF2_EV_DELAY 0
++param set-default EKF2_DELAY_MAX 20
++param set-default EKF2_ASP_DELAY 0
++# observation noise from the parameters (EKF2 minima: 1 cm, 0.05 rad; the source noise is 3 mm, 3 mrad)
++param set-default EKF2_EV_NOISE_MD 1
++param set-default EKF2_EVP_NOISE 0.01
++param set-default EKF2_EVA_NOISE 0.05
++# no GPS (not processed by the sensors hub, not subscribed by gz_bridge, not fused) and no magnetometer
++# (sensor_mag_sim needs the GPS-referenced global position for the WMM field; yaw comes from the vision
++# pose, as with motion capture); the barometer is present but not fused
++param set-default SYS_HAS_GPS 0
++param set-default SIM_GZ_EN_GPS 0
++param set-default EKF2_GPS_CTRL 0
++param set-default SYS_HAS_MAG 0
++param set-default SENS_EN_MAGSIM 0
++param set-default EKF2_MAG_TYPE 5
++param set-default EKF2_BARO_CTRL 0
++
++# ---- blf_control: vehicle model (scripts/normalization.py on x500_blf_tw35 with the geometry above)
++param set-default BLF_FMAX 70.854
++param set-default BLF_TQMAX_X 8.7176
++param set-default BLF_TQMAX_Y 8.7176
++param set-default BLF_TQMAX_Z 1.1337
++# applied-input model re-identified on this model (scripts/identify_motor.py, torque/thrust steps in
++# hover): roll/pitch 2 ms + 18 ms, thrust 3 ms + 17.5 ms (BLF_TAU_MOT 0.020 as in 4060); yaw torque 9 ms
++param set-default BLF_TAU_MOT_Y 0.009
++# roll/pitch setpoints with the paper's heading vector x_d (BLF_TILT_MEASYAW 0): at the measured heading the
++# x500 loses control in S1 (exact ZYX inversion: x diverges with these gains; construction of the paper at the
++# measured heading: 2 of 3 runs lost at scale 0.3)
++param set-default BLF_TILT_MEASYAW 0
++
++# ---- blf_control: gains for this airframe (bounds of the paper unchanged). Short retune from the 4060
++# gains (results/final_gains_tw35.json): CMA-ES on the host simulator of this model (exact map, mocap-like
++# estimation error), mean cost over S1 at scales 1.0 / 0.3 / 0 and the other variants at 0.3, then a SITL
++# check of three candidates. Tilt and T_max follow the thrust-to-weight 3.5.
++param set-default BLF_K_X 0.5558
++param set-default BLF_K_Y 0.58
++param set-default BLF_K_Z 1.0004
++param set-default BLF_SIG_X 5.109
++param set-default BLF_SIG_Y 1.37
++param set-default BLF_SIG_Z 0.5244
++param set-default BLF_KAP_R 5.650
++param set-default BLF_KAP_P 2.177
++param set-default BLF_KAP_Y 3.985
++param set-default BLF_MU_R 78.85
++param set-default BLF_MU_P 12.37
++param set-default BLF_MU_Y 2.233
++param set-default BLF_WF 40.93
++param set-default BLF_WF_YAW 3.103
++param set-default BLF_FLT_VMAX 24.21
++param set-default BLF_FLT_AMAX_RP 377.1
++param set-default BLF_FLT_AMAX_Y 3.182
++param set-default BLF_EPS_A 0.1268
++param set-default BLF_EPS_B 0.02799
++param set-default BLF_TILT_MAX 69.97
++param set-default BLF_T_MAX 47.89
++param set-default BLF_U3_MIN 4.062
++
++# x position bound of the law: BLF_LP_X = 0.15 m instead of the paper's 0.097 m. With 0.097 m the barrier terms saturate
++# u and the attitude near the bound and the S3 helix with wind loses control in some runs (x barrier exit, relay). Sweep
++# of 0.10-0.25 m (70 deg, BLF_SAFE_EXT 1, same gains; 3 repeats of S1 at scales 0.3 and 1.0 and of the helix at 6 m/s and
++# 6 m/s + gusts): 0.10 loses control in 3 of 12 runs, 0.12-0.25 in none; 0.15 is the smallest value within 10 % of the
++# lowest RMS, confirmed by 3 new repeats with other simulation seeds. max |e_p1| stays at 0.05 m, inside the paper's
++# 0.097 m, which is kept as the performance requirement.
++param set-default BLF_LP_X 0.15
++# y loop: BLF_K_Y 0.58 and BLF_SIG_Y 1.37 (were 0.1454, 0.3418). With l_p1 = 0.15 m the y loop can be stiffened without
++# breaking the x bound: grid k2 {0.145, 0.29, 0.58, 1.16} x sigma2 {0.34, 0.68, 1.37, 2.74} (other gains fixed; S1 0.3/1.0 and
++# helix 6 m/s + gusts, 3 repeats): the mean RMS falls from 446 to 110 mm and the mean y offset from -409 to -46 mm with no
++# loss; the stiffer points lose control. Confirmed with new seeds.
+diff --git a/ROMFS/px4fmu_common/init.d-posix/airframes/4061_gz_x500_blf_tw35.post b/ROMFS/px4fmu_common/init.d-posix/airframes/4061_gz_x500_blf_tw35.post
+new file mode 100644
+index 0000000000000000000000000000000000000000..7b3a92dd417112c09be59fe7a9579650196a94ef
+--- /dev/null
++++ b/ROMFS/px4fmu_common/init.d-posix/airframes/4061_gz_x500_blf_tw35.post
+@@ -0,0 +1,2 @@
++# as 4060: restore IMU_INTEG_RATE 1000 after px4-rc.simulator
++. ${R}etc/init.d-posix/airframes/4060_gz_x500_blf.post
+diff --git a/ROMFS/px4fmu_common/init.d-posix/airframes/4062_gz_x500_blf_tw35_px4 b/ROMFS/px4fmu_common/init.d-posix/airframes/4062_gz_x500_blf_tw35_px4
+new file mode 100755
+index 0000000000000000000000000000000000000000..db95efea95abbbf561ec8a0aa418e263543171e1
+--- /dev/null
++++ b/ROMFS/px4fmu_common/init.d-posix/airframes/4062_gz_x500_blf_tw35_px4
+@@ -0,0 +1,22 @@
++#!/bin/sh
++#
++# @name Gazebo x500 (thrust-to-weight 3.5, mocap-like position) flown by the PX4 cascade
++#
++# @type Quadrotor
++#
++# @maintainer blf_control authors
++#
++# Scenario S2: airframe 4061 (model x500_blf_tw35, allocator geometry of the SDF, mocap-like EKF2)
++# flown by the standard PX4 multicopter cascade (mc_pos_control, mc_att_control, mc_rate_control)
++# in Offboard position mode. blf_control (BLF_PX4 1) only publishes the reference of every flight
++# phase (position setpoint with velocity and acceleration feed-forward), the disturbance wrench of
++# the scenario and blf_debug. Controller parameters: PX4 defaults (the x500 airframe 4001 sets
++# none), i.e. the factory tuning.
++#
++
++PX4_SIM_MODEL=${PX4_SIM_MODEL:=x500_blf_tw35}
++
++. ${R}etc/init.d-posix/airframes/4061_gz_x500_blf_tw35
++
++set VEHICLE_TYPE mc_blf_px4
++param set-default BLF_PX4 1
+diff --git a/ROMFS/px4fmu_common/init.d-posix/airframes/4062_gz_x500_blf_tw35_px4.post b/ROMFS/px4fmu_common/init.d-posix/airframes/4062_gz_x500_blf_tw35_px4.post
+new file mode 100644
+index 0000000000000000000000000000000000000000..7b3a92dd417112c09be59fe7a9579650196a94ef
+--- /dev/null
++++ b/ROMFS/px4fmu_common/init.d-posix/airframes/4062_gz_x500_blf_tw35_px4.post
+@@ -0,0 +1,2 @@
++# as 4060: restore IMU_INTEG_RATE 1000 after px4-rc.simulator
++. ${R}etc/init.d-posix/airframes/4060_gz_x500_blf.post
+diff --git a/ROMFS/px4fmu_common/init.d-posix/airframes/4063_gz_x500_blf_tw35_xi b/ROMFS/px4fmu_common/init.d-posix/airframes/4063_gz_x500_blf_tw35_xi
+new file mode 100755
+index 0000000000000000000000000000000000000000..f2503d101c0ed7dc7bff1ee1aa102c4acc1102fb
+--- /dev/null
++++ b/ROMFS/px4fmu_common/init.d-posix/airframes/4063_gz_x500_blf_tw35_xi
+@@ -0,0 +1,62 @@
++#!/bin/sh
++#
++# @name Gazebo x500 (thrust-to-weight 3.5, mocap-like position), blf_control with the barrier on xi
++#
++# @type Quadrotor
++#
++# @maintainer blf_control authors
++#
++# Airframe 4061 (model x500_blf_tw35, mocap-like EKF2, same vehicle model) with the position law of the journal
++# version: barrier Lyapunov function on xi = e_v - alpha (BLF_XI_BARRIER 1) with the position term weighted by
++# gamma and the damping -xi (sigma + sigma^b xi^2 / (b^2 - xi^2)), the exact map without -f(Upsilon) (BLF_EXMAP_F 0).
++#
++
++PX4_SIM_MODEL=${PX4_SIM_MODEL:=x500_blf_tw35}
++
++. ${R}etc/init.d-posix/airframes/4061_gz_x500_blf_tw35
++
++param set-default BLF_XI_BARRIER 1
++param set-default BLF_EXMAP_F 0
++
++# bounds: position lp (z: the S1 start e_p3(0) = 0.6 m at 55 % of the bound), velocity mv, and the xi bounds
++# b_i = mv_i - 2 k_i lp_i^3 / (3 sqrt 3)
++param set-default BLF_LP_X 0.2
++param set-default BLF_LP_Y 1.0
++param set-default BLF_LP_Z 1.1
++param set-default BLF_MV_X 1.0
++param set-default BLF_MV_Y 2.5
++param set-default BLF_MV_Z 1.4
++param set-default BLF_B_X 0.9985
++param set-default BLF_B_Y 2.2408
++param set-default BLF_B_Z 0.9229
++
++# gains: CMA-ES in SITL (scripts/sitl_tune.py, tags xi_tune_G then xi_tune_SB) on the worst RMS |e_p| of 3 flights of
++# S1 at scales 1.0 and 0.3 with every bound kept (hard constraint); sigma^b searched in [0, sigma]
++# (results/xi_tune/xi_tune_SB_best_gains.json; final set with sigma^b_z: results/xi_tune/xi_final_gains.json)
++param set-default BLF_K_X 0.4720
++param set-default BLF_K_Y 0.6734
++param set-default BLF_K_Z 0.9313
++param set-default BLF_SIG_X 8.0445
++param set-default BLF_SIG_Y 2.8718
++param set-default BLF_SIG_Z 1.2345
++param set-default BLF_SIGB_X 3.0366
++param set-default BLF_SIGB_Y 1.9041
++# sigma^b_z = sigma_z (search: 0.29): removes the losses of the helix with wind on the vehicle of mass x0.8
++# (scripts/run_m080_check.sh, variant c2) with the nominal vehicle unchanged
++param set-default BLF_SIGB_Z 1.2345
++param set-default BLF_GAM_X 1.6796
++param set-default BLF_GAM_Y 0.8206
++param set-default BLF_GAM_Z 0.6148
++param set-default BLF_KAP_R 5.0777
++param set-default BLF_KAP_P 2.7813
++param set-default BLF_KAP_Y 2.1299
++param set-default BLF_MU_R 81.29
++param set-default BLF_MU_P 18.22
++param set-default BLF_MU_Y 5.952
++param set-default BLF_WF 55.46
++param set-default BLF_WF_YAW 6.286
++param set-default BLF_FLT_VMAX 15.79
++param set-default BLF_FLT_AMAX_RP 351.2
++param set-default BLF_FLT_AMAX_Y 4.305
++param set-default BLF_EPS_A 0.1857
++param set-default BLF_EPS_B 0.02533
+diff --git a/ROMFS/px4fmu_common/init.d-posix/airframes/4063_gz_x500_blf_tw35_xi.post b/ROMFS/px4fmu_common/init.d-posix/airframes/4063_gz_x500_blf_tw35_xi.post
+new file mode 100644
+index 0000000000000000000000000000000000000000..7b3a92dd417112c09be59fe7a9579650196a94ef
+--- /dev/null
++++ b/ROMFS/px4fmu_common/init.d-posix/airframes/4063_gz_x500_blf_tw35_xi.post
+@@ -0,0 +1,2 @@
++# as 4060: restore IMU_INTEG_RATE 1000 after px4-rc.simulator
++. ${R}etc/init.d-posix/airframes/4060_gz_x500_blf.post
+diff --git a/ROMFS/px4fmu_common/init.d-posix/airframes/CMakeLists.txt b/ROMFS/px4fmu_common/init.d-posix/airframes/CMakeLists.txt
+index 4cf43413f6735f46e41bf422aed609a563237c89..56d177b63f22037e24978ee4c4a2cd67e2aa606c 100644
+--- a/ROMFS/px4fmu_common/init.d-posix/airframes/CMakeLists.txt
++++ b/ROMFS/px4fmu_common/init.d-posix/airframes/CMakeLists.txt
+@@ -88,6 +88,14 @@ px4_add_romfs_files(
+ 	4019_gz_x500_gimbal
+ 	4020_gz_tiltrotor
+ 	4021_gz_x500_flow
++	4060_gz_x500_blf
++	4060_gz_x500_blf.post
++	4061_gz_x500_blf_tw35
++	4061_gz_x500_blf_tw35.post
++	4062_gz_x500_blf_tw35_px4
++	4062_gz_x500_blf_tw35_px4.post
++	4063_gz_x500_blf_tw35_xi
++	4063_gz_x500_blf_tw35_xi.post
+ 
+ 	6011_gazebo-classic_typhoon_h480
+ 	6011_gazebo-classic_typhoon_h480.post
+diff --git a/ROMFS/px4fmu_common/init.d-posix/px4-rc.gzsim b/ROMFS/px4fmu_common/init.d-posix/px4-rc.gzsim
+index ee24d195a751bd2cde945520876f4faaf03c2211..1a8291168e8114f3438f00d2e2b7f4dca26b74ae 100644
+--- a/ROMFS/px4fmu_common/init.d-posix/px4-rc.gzsim
++++ b/ROMFS/px4fmu_common/init.d-posix/px4-rc.gzsim
+@@ -47,7 +47,8 @@ if [ -z "${PX4_GZ_STANDALONE}" ]; then
+ 
+ 		echo "INFO  [init] Starting gazebo with world: ${PX4_GZ_WORLDS}/${PX4_GZ_WORLD}.sdf"
+ 
+-		${gz_command} ${gz_sub_command} --verbose=${GZ_VERBOSE:=1} -r -s "${PX4_GZ_WORLDS}/${PX4_GZ_WORLD}.sdf" &
++		# optional random seed of the Gazebo server (sensor noise), PX4_GZ_SEED
++		${gz_command} ${gz_sub_command} --verbose=${GZ_VERBOSE:=1} ${PX4_GZ_SEED:+--seed ${PX4_GZ_SEED}} -r -s "${PX4_GZ_WORLDS}/${PX4_GZ_WORLD}.sdf" &
+ 
+ 		if [ -z "${HEADLESS}" ]; then
+ 			echo "INFO  [init] Starting gz gui"
+diff --git a/ROMFS/px4fmu_common/init.d-posix/rcS b/ROMFS/px4fmu_common/init.d-posix/rcS
+index a2d331ba1e3bf9b1e4f39226e4723e392190dc93..35b6ac05a5bcfd3146007a710d170901c681fb2f 100644
+--- a/ROMFS/px4fmu_common/init.d-posix/rcS
++++ b/ROMFS/px4fmu_common/init.d-posix/rcS
+@@ -29,6 +29,7 @@ fi
+ set VEHICLE_TYPE                none
+ set LOGGER_ARGS                 ""
+ set LOGGER_BUF                  1000
++set LOGGER_POLL_TOPIC           ""
+ 
+ set RUN_MINIMAL_SHELL           no
+ 
+@@ -363,7 +364,11 @@ fi
+ [ -e "$autostart_file".post ] && . "$autostart_file".post
+ 
+ # Run script to start logging
+-if param compare -s EKF2_EN 1
++if [ -n "$LOGGER_POLL_TOPIC" ]
++then
++	# airframe-selected logging trigger (e.g. a controller debug topic logged at full rate)
++	set LOGGER_ARGS "-p ${LOGGER_POLL_TOPIC}"
++elif param compare -s EKF2_EN 1
+ then
+ 	set LOGGER_ARGS "-p ekf2_timestamps"
+ else
+diff --git a/ROMFS/px4fmu_common/init.d/CMakeLists.txt b/ROMFS/px4fmu_common/init.d/CMakeLists.txt
+index 88c6be83a93819f541d2f20473e1a24fc1779900..580fae06907750a5f2ae990bc0dc5b9a2304af86 100644
+--- a/ROMFS/px4fmu_common/init.d/CMakeLists.txt
++++ b/ROMFS/px4fmu_common/init.d/CMakeLists.txt
+@@ -69,6 +69,12 @@ if(CONFIG_MODULES_MC_RATE_CONTROL)
+ 	)
+ endif()
+ 
++if(CONFIG_MODULES_BLF_CONTROL)
++	px4_add_romfs_files(
++		rc.mc_blf_apps
++	)
++endif()
++
+ if(CONFIG_MODULES_ROVER_DIFFERENTIAL)
+ 	px4_add_romfs_files(
+ 		rc.rover_differential_apps
+diff --git a/ROMFS/px4fmu_common/init.d/rc.mc_blf_apps b/ROMFS/px4fmu_common/init.d/rc.mc_blf_apps
+new file mode 100644
+index 0000000000000000000000000000000000000000..417a14e3eef73ba8a978e22e1d1c135269a2858f
+--- /dev/null
++++ b/ROMFS/px4fmu_common/init.d/rc.mc_blf_apps
+@@ -0,0 +1,20 @@
++#!/bin/sh
++#
++# Multicopter flown by blf_control (BLF + EHGO output-feedback controller).
++#
++# None of the standard PX4 control laws are started (no mc_pos_control,
++# mc_att_control, mc_rate_control, flight_mode_manager): blf_control computes
++# the collective thrust and body torques directly and feeds the control
++# allocator. EKF2, commander, navigator, land detector and logger are the
++# standard ones; the hover thrust estimator only observes (hover thrust check).
++#
++# NOTE: Script variables are declared/initialized/unset in the rcS script.
++#
++
++control_allocator start
++
++blf_control start
++
++land_detector start multicopter
++
++mc_hover_thrust_estimator start
+diff --git a/ROMFS/px4fmu_common/init.d/rc.vehicle_setup b/ROMFS/px4fmu_common/init.d/rc.vehicle_setup
+index 0f10a34ba0d9019c50d84d0d617953594fbd793d..9a90030d9d0e659a03ef13d0efbc557dacab3621 100644
+--- a/ROMFS/px4fmu_common/init.d/rc.vehicle_setup
++++ b/ROMFS/px4fmu_common/init.d/rc.vehicle_setup
+@@ -26,6 +26,19 @@ fi
+ #
+ # UGV setup.
+ #
++if [ $VEHICLE_TYPE = mc_blf ]
++then
++	# Start the blf_control apps (no standard multicopter controllers).
++	. ${R}etc/init.d/rc.mc_blf_apps
++fi
++
++if [ $VEHICLE_TYPE = mc_blf_px4 ]
++then
++	# Standard multicopter apps (PX4 cascade) + blf_control as reference, disturbance and log source (BLF_PX4 1).
++	. ${R}etc/init.d/rc.mc_apps
++	blf_control start
++fi
++
+ if [ $VEHICLE_TYPE = rover ]
+ then
+ 	# Start standard UGV apps.
+diff --git a/Tools/simulation/gz b/Tools/simulation/gz
+index b6127f4ec20de867e215fb5f78ae88b80f371909..2b39cbebc114c8e71bdf1d38b3a1e631fe3cc5cb 160000
+--- a/Tools/simulation/gz
++++ b/Tools/simulation/gz
+@@ -1 +1 @@
+-Subproject commit b6127f4ec20de867e215fb5f78ae88b80f371909
++Subproject commit 2b39cbebc114c8e71bdf1d38b3a1e631fe3cc5cb
+diff --git a/boards/px4/sitl/default.px4board b/boards/px4/sitl/default.px4board
+index ebe4f4ca5b8917510f2f08fe4fee0a9dd9ce6b0a..89f89e6d295a7b650310ab52bb96ee17a229c87e 100644
+--- a/boards/px4/sitl/default.px4board
++++ b/boards/px4/sitl/default.px4board
+@@ -9,6 +9,7 @@ CONFIG_DRIVERS_OSD_MSP_OSD=y
+ CONFIG_DRIVERS_TONE_ALARM=y
+ CONFIG_MODULES_AIRSHIP_ATT_CONTROL=y
+ CONFIG_MODULES_AIRSPEED_SELECTOR=y
++CONFIG_MODULES_BLF_CONTROL=y
+ CONFIG_MODULES_ATTITUDE_ESTIMATOR_Q=y
+ CONFIG_MODULES_CAMERA_FEEDBACK=y
+ CONFIG_MODULES_COMMANDER=y
+diff --git a/msg/BlfAero.msg b/msg/BlfAero.msg
+new file mode 100644
+index 0000000000000000000000000000000000000000..d9cf7c255df45dbca4b6e82b07e2fe58326bca2a
+--- /dev/null
++++ b/msg/BlfAero.msg
+@@ -0,0 +1,11 @@
++# Aerodynamic force on the vehicle in wind (scenario S3), reported by the BlfWrenchSystem Gazebo plugin through
++# gz_bridge. Body drag (fuselage, arms, legs; applied by the plugin at the CoM) and rotor drag (applied by the gz
++# MulticopterMotorModel with the same wind; computed by the plugin with its formula for this report).
++# Inertial NED frame.
++
++uint64 timestamp           # time since system start (microseconds)
++float32[3] force_ned       # total aerodynamic force: body drag + rotor drag [N]
++float32[3] force_body_ned  # body quadratic drag -1/2 rho CdA |v_air| v_air (body axes) [N]
++float32[3] force_rotor_ned # rotor drag of the rotors -|w_i| c_rd v_air,perp,i [N]
++float32[3] wind_ned        # wind velocity [m/s]
++float32[3] v_air_ned       # velocity of the vehicle relative to the air (v - wind) [m/s]
+diff --git a/msg/BlfDebug.msg b/msg/BlfDebug.msg
+new file mode 100644
+index 0000000000000000000000000000000000000000..fca26c8b05f46048ee297ede4037cba2745a91a3
+--- /dev/null
++++ b/msg/BlfDebug.msg
+@@ -0,0 +1,69 @@
++# blf_control: signals of the BLF + EHGO output-feedback controller, one sample per control step
++# (logged at full rate; scripts/postprocess.py). Units: SI, NED / FRD, ZYX Euler angles.
++
++uint64 timestamp              # time since system start (microseconds)
++uint64 timestamp_sample       # vehicle_attitude sample of this step
++
++uint8 STATE_IDLE = 0
++uint8 STATE_TAKEOFF = 1
++uint8 STATE_HOVER = 2
++uint8 STATE_LAND = 3
++uint8 STATE_TOUCHDOWN = 4
++uint8 state
++
++uint8 FLAG_COMP = 1           # disturbance compensation (BLF_COMP)
++uint8 FLAG_OF = 2             # output feedback (BLF_OF)
++uint8 FLAG_SCENARIO = 4       # scenario clock running
++uint8 FLAG_NEW_POS = 8        # new position sample (position EHGO updated)
++uint8 FLAG_HOLD_D = 16        # disturbance estimates held at zero (ground contact)
++uint8 FLAG_APPLIED = 32       # observers use the allocated thrust/torque (actuator_motors, BLF_OBS_ALLOC)
++uint8 flags
++
++float32 t_scen                # scenario time [s] (-1: not running)
++float32 dt                    # control period [s]
++float32 dt_pos                # T of the position EHGO update in this step [s] (0: none)
++
++float32[3] p                  # position used by the law [m]
++float32[3] p_meas             # latest position sample (EKF) [m]
++float32[3] v                  # EKF velocity [m/s]
++float32[3] p_d                # reference [m]
++float32[3] v_d
++float32[3] a_d
++float32[3] e_p                # p - p_d
++float32[3] e_v                # v (EKF) - v_d
++float32[3] e_v_hat            # velocity used by the law - v_d
++float32[3] alpha
++float32[3] alpha_dot          # [m/s^2]
++float32[3] xi_hat
++float32[3] u                  # [m/s^2]
++float32 thrust                # T [N]
++float32[3] tau                # [N m]
++
++float32[3] theta              # measured Theta (psi unwrapped) [rad]
++float32[3] theta_d            # Theta_d from the allocation (raw) [rad]
++float32[3] theta_f            # command filter output [rad]
++float32[3] dtheta_f
++float32[3] ddtheta_f
++float32[3] e_theta            # Theta - Theta_f [rad]
++float32[3] beta
++float32[3] zeta_hat
++float32[3] upsilon            # Euler-angle rates from the gyro [rad/s]
++
++float32[3] p_hat              # position EHGO (at its last update)
++float32[3] v_hat
++float32[3] dv_hat             # [m/s^2]
++float32[3] theta_hat          # attitude EHGO
++float32[3] upsilon_hat
++float32[3] du_hat             # [rad/s^2]
++
++float32 thrust_model          # thrust seen by the observers (motor model) [N]
++float32[3] tau_model          # [N m]
++float32 thrust_applied        # thrust/torque produced by the allocator output (previous step) [N]
++float32[3] tau_applied        # [N m]
++float32 thrust_norm           # normalized setpoints sent to the control allocator
++float32[3] torque_norm
++
++float32[3] dv_true            # injected disturbance, as acceleration [m/s^2] (inertial)
++float32[3] du_true            # injected disturbance, as angular acceleration [rad/s^2] (body)
++
++uint32 sat_flags              # blf::SatFlag bits (BlfCore.hpp)
+diff --git a/msg/BlfWrench.msg b/msg/BlfWrench.msg
+new file mode 100644
+index 0000000000000000000000000000000000000000..207b28dce8160e85d2995936c5565b134ce694f7
+--- /dev/null
++++ b/msg/BlfWrench.msg
+@@ -0,0 +1,9 @@
++# External wrench requested by blf_control for disturbance injection in simulation.
++# Forwarded by gz_bridge to the BlfWrenchSystem Gazebo plugin (applied at the CoM).
++
++uint64 timestamp          # time since system start (microseconds)
++float32[3] force_ned      # force in the inertial NED frame [N]
++float32[3] torque_frd     # torque in the body FRD frame [N m]
++float32[3] wind_ned       # wind (air velocity w.r.t. the ground), inertial NED frame [m/s]: the BlfWrenchSystem plugin
++                          # sets the gz wind entity (rotor drag of the MulticopterMotorModel) and applies the body drag
++bool wind_enabled         # wind model active (BLF_WIND_EN): gz_bridge forwards wind_ned, the plugin applies the body drag
+diff --git a/msg/CMakeLists.txt b/msg/CMakeLists.txt
+index 7eda1cc316a17e96f2a1f1c1c1a6187d12e20114..bddd35a25972bebd90e65bd7a0753ac672051707 100644
+--- a/msg/CMakeLists.txt
++++ b/msg/CMakeLists.txt
+@@ -48,6 +48,9 @@ set(msg_files
+ 	AirspeedWind.msg
+ 	AutotuneAttitudeControlStatus.msg
+ 	BatteryInfo.msg
++	BlfAero.msg
++	BlfDebug.msg
++	BlfWrench.msg
+ 	ButtonEvent.msg
+ 	CameraCapture.msg
+ 	CameraStatus.msg
+diff --git a/src/modules/blf_control/BlfControl.cpp b/src/modules/blf_control/BlfControl.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..b51ce4bf73a437add4f2a6434ecf9a2db17bf501
+--- /dev/null
++++ b/src/modules/blf_control/BlfControl.cpp
+@@ -0,0 +1,934 @@
++/****************************************************************************
++ *
++ *   Copyright (c) 2026 PX4 Development Team. All rights reserved.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ *
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in
++ *    the documentation and/or other materials provided with the
++ *    distribution.
++ * 3. Neither the name PX4 nor the names of its contributors may be
++ *    used to endorse or promote products derived from this software
++ *    without specific prior written permission.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
++ * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
++ * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
++ * FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
++ * COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
++ * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
++ * BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS
++ * OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED
++ * AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
++ * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
++ * ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
++ * POSSIBILITY OF SUCH DAMAGE.
++ *
++ ****************************************************************************/
++
++#include "BlfControl.hpp"
++
++#include <lib/parameters/param.h>
++#include <mathlib/mathlib.h>
++#include <px4_platform_common/log.h>
++
++using blf::Vec3;
++using matrix::Vector3f;
++
++static constexpr double kPi = 3.14159265358979323846;
++static constexpr double kAirborneHeight = 0.05;    ///< height above the arming point that ends the ground phase [m]
++static constexpr double kLandHoldHeight = 0.10;    ///< disturbance estimates held below this height when landing [m]
++static constexpr double kLandBelowGround = 0.3;    ///< landing reference ends this far below the arming point [m]
++static constexpr double kTouchdownRampTime = 1.0;  ///< thrust ramp-down after touchdown [s]
++static constexpr double kLandVelRamp = 1.0;        ///< landing speed ramp [s]
++static constexpr double kDistTaper = 1.0;          ///< disturbance taper after the S1 duration [s]
++static constexpr double kPaperMass = 4.34;         ///< mass of the paper vehicle (Dv of the paper in newtons) [kg]
++
++BlfControl::BlfControl() :
++	ModuleParams(nullptr),
++	WorkItem(MODULE_NAME, px4::wq_configurations::rate_ctrl),
++	_loop_perf(perf_alloc(PC_ELAPSED, MODULE_NAME": cycle")),
++	_dt_skip_perf(perf_alloc(PC_COUNT, MODULE_NAME": repeated sample"))
++{
++	parametersUpdated();
++	// flying controller, fixed at start (BLF_PX4 requires a reboot)
++	_px4 = _param_px4.get() == 1;
++
++	if (!_px4) {
++		_vehicle_thrust_setpoint_pub.advertise();
++		_vehicle_torque_setpoint_pub.advertise();
++	}
++
++	_blf_debug_pub.advertise();
++	_blf_wrench_pub.advertise();
++	setCommand(0);
++}
++
++BlfControl::~BlfControl()
++{
++	perf_free(_loop_perf);
++	perf_free(_dt_skip_perf);
++}
++
++bool BlfControl::init()
++{
++	if (!_vehicle_attitude_sub.registerCallback()) {
++		PX4_ERR("callback registration failed");
++		return false;
++	}
++
++	return true;
++}
++
++// ------------------------------------------------------------------------------------------------ parameters
++
++void BlfControl::parametersUpdated()
++{
++	blf::Params P;
++	P.m = double(_param_mass.get());
++	P.J = Vec3(double(_param_jxx.get()), double(_param_jyy.get()), double(_param_jzz.get()));
++	P.g = 9.80665; // CONSTANTS_ONE_G (in double precision, as the Gazebo world)
++	P.lp = Vec3(double(_param_lp_x.get()), double(_param_lp_y.get()), double(_param_lp_z.get()));
++	P.mv = Vec3(double(_param_mv_x.get()), double(_param_mv_y.get()), double(_param_mv_z.get()));
++	P.lT = Vec3(double(_param_lt_r.get()), double(_param_lt_p.get()), double(_param_lt_y.get()));
++	P.k = Vec3(double(_param_k_x.get()), double(_param_k_y.get()), double(_param_k_z.get()));
++	P.sigma = Vec3(double(_param_sig_x.get()), double(_param_sig_y.get()), double(_param_sig_z.get()));
++	P.kap = Vec3(double(_param_kap_r.get()), double(_param_kap_p.get()), double(_param_kap_y.get()));
++	P.mu = Vec3(double(_param_mu_r.get()), double(_param_mu_p.get()), double(_param_mu_y.get()));
++	P.wf = double(_param_wf.get());
++	P.wf_yaw = (double(_param_wf_yaw.get()) > 0.0) ? double(_param_wf_yaw.get()) : double(_param_wf.get());
++	P.flt_vmax = double(_param_flt_vmax.get());
++	P.flt_amax = Vec3(double(_param_flt_amax_rp.get()), double(_param_flt_amax_rp.get()), double(_param_flt_amax_y.get()));
++	P.eps_a = double(_param_eps_a.get());
++	P.eps_b = double(_param_eps_b.get());
++	P.abar = Vec3(double(_param_a1.get()), double(_param_a2.get()), double(_param_a3.get()));
++	P.bbar = Vec3(double(_param_b1.get()), double(_param_b2.get()), double(_param_b3.get()));
++	P.D_sat = double(_param_dsat.get());
++	P.tilt_max = math::radians(double(_param_tilt_max.get()));
++	P.u3_max = -double(_param_u3_min.get());
++	P.T_max = (double(_param_t_max.get()) > 0.0) ? math::min(double(_param_t_max.get()), double(_param_fmax.get())) : double(_param_fmax.get());
++	P.sat_vprio = _param_sat_vprio.get() == 1;
++	P.p_pred = _param_ppred.get() == 1;
++	P.tau_mot = double(_param_tau_mot.get());
++	P.tau_mot_yaw = double(_param_tau_mot_y.get());
++	P.exact_map = _param_exact_map.get() == 1;
++	P.tilt_meas_yaw = (int)_param_tilt_meas_yaw.get();
++	P.tilt_yaw_tc = double(_param_tilt_yaw_tc.get());
++	P.safe_ext = _param_safe_ext.get() == 1;
++	P.safe_rho = double(_param_safe_rho.get());
++	P.xi_barrier = _param_xi_barrier.get() == 1;
++	P.b = Vec3(double(_param_b_x.get()), double(_param_b_y.get()), double(_param_b_z.get()));
++	P.gam = Vec3(double(_param_gam_x.get()), double(_param_gam_y.get()), double(_param_gam_z.get()));
++	P.sigb = Vec3(double(_param_sigb_x.get()), double(_param_sigb_y.get()), double(_param_sigb_z.get()));
++	P.exmap_f = _param_exmap_f.get() == 1;
++	P.comp = _param_comp.get() == 1;
++	P.comp_pos = (_param_comp_mask.get() & 1) != 0;
++	P.comp_att[0] = (_param_comp_mask.get() & 2) != 0;
++	P.comp_att[1] = (_param_comp_mask.get() & 4) != 0;
++	P.comp_att[2] = (_param_comp_mask.get() & 8) != 0;
++	P.of = _param_of.get() == 1;
++	P.psi_d = math::radians(double(_param_psi_d.get()));
++
++	_params_valid = _ctl.setParams(P);
++
++	if (_params_valid) {
++		_P = P;
++
++	} else {
++		PX4_ERR("invalid parameters (observer polynomial not Hurwitz or non-positive bound/constant)");
++	}
++
++	readRotorGeometry();
++}
++
++void BlfControl::readRotorGeometry()
++{
++	// rotor thrust/moment per unit rotor command, as the control allocator effectiveness (CA_ROTOR*):
++	// F = CT a, M = CT (r x a) - CT KM a  (a: normalized axis, body FRD)
++	int32_t count = 0;
++	param_get(param_find("CA_ROTOR_COUNT"), &count);
++	_num_rotors = math::constrain((int)count, 0, kMaxRotors);
++
++	for (int i = 0; i < _num_rotors; i++) {
++		char name[20];
++		auto get = [&](const char *suffix, float def) {
++			snprintf(name, sizeof(name), "CA_ROTOR%d_%s", i, suffix);
++			float v = def;
++			const param_t h = param_find(name);
++
++			if (h != PARAM_INVALID) {
++				param_get(h, &v);
++			}
++
++			return (double)v;
++		};
++		const Vec3 r(get("PX", 0.f), get("PY", 0.f), get("PZ", 0.f));
++		Vec3 a(get("AX", 0.f), get("AY", 0.f), get("AZ", -1.f));
++		const double n = a.norm();
++		a = (n > 1e-6) ? Vec3(a / n) : Vec3(0.0, 0.0, -1.0);
++		const double ct = get("CT", 6.5f);
++		const double km = get("KM", 0.05f);
++		_rotor_thrust_z[i] = ct * a(2);
++		_rotor_moment[i] = r.cross(a) * ct - a * (ct * km);
++	}
++}
++
++void BlfControl::setCommand(int32_t cmd)
++{
++	if (_param_cmd.get() != cmd) {
++		_param_cmd.set(cmd);
++		_param_cmd.commit_no_notification();
++	}
++
++	_last_cmd = cmd;
++}
++
++// ------------------------------------------------------------------------------------------------ references
++
++void BlfControl::Quintic::set(const Vec3 &p0, const Vec3 &v0, const Vec3 &a0, const Vec3 &pT, double T_)
++{
++	T = T_;
++	const Vec3 dp = pT - p0 - v0 * T - a0 * (0.5 * T * T);
++	const Vec3 dv = -v0 - a0 * T;
++	const Vec3 da = -a0;
++	c[0] = p0;
++	c[1] = v0;
++	c[2] = a0 * 0.5;
++	c[3] = (dp * 20.0 - dv * (8.0 * T) + da * (T * T)) / (2.0 * T * T * T);
++	c[4] = (dp * -30.0 + dv * (14.0 * T) - da * (2.0 * T * T)) / (2.0 * T * T * T * T);
++	c[5] = (dp * 12.0 - dv * (6.0 * T) + da * (T * T)) / (2.0 * T * T * T * T * T);
++}
++
++void BlfControl::Quintic::eval(double s, Vec3 &p, Vec3 &v, Vec3 &a) const
++{
++	s = math::constrain(s, 0.0, T);
++	p = c[0] + (c[1] + (c[2] + (c[3] + (c[4] + c[5] * s) * s) * s) * s) * s;
++	v = c[1] + (c[2] * 2.0 + (c[3] * 3.0 + (c[4] * 4.0 + c[5] * (5.0 * s)) * s) * s) * s;
++	a = c[2] * 2.0 + (c[3] * 6.0 + (c[4] * 12.0 + c[5] * (20.0 * s)) * s) * s;
++}
++
++void BlfControl::scenarioReference(double t, Vec3 &p, Vec3 &v, Vec3 &a)
++{
++	// S1 (helix scenario of the paper): p_d = H + (0.4 t, 0.4 sin(pi t), -0.6 cos(pi t)) (+ BLF_S1_ZOFF), then a quintic
++	// braking to rest in BLF_S1_BRK, then hold
++	const double T1 = double(_param_s1_t.get());
++	const double zoff = double(_param_s1_zoff.get());
++	auto helix = [&](double s, Vec3 & ph, Vec3 & vh, Vec3 & ah) {
++		ph = _p_hover + Vec3(0.4 * s, 0.4 * sin(kPi * s), -0.6 * cos(kPi * s) + zoff);
++		vh = Vec3(0.4, 0.4 * kPi * cos(kPi * s), 0.6 * kPi * sin(kPi * s));
++		ah = Vec3(0.0, -0.4 * kPi * kPi * sin(kPi * s), 0.6 * kPi * kPi * cos(kPi * s));
++	};
++
++	if (t <= T1) {
++		helix(t, p, v, a);
++		return;
++	}
++
++	if (!_brake_set) {
++		Vec3 p1, v1, a1;
++		helix(T1, p1, v1, a1);
++		// quintic to rest: horizontally half of the travel at the final speed, vertically back to the
++		// hover altitude (the helix ends 0.6 m above H with a downward acceleration)
++		const double Tb = double(_param_s1_brk.get());
++		Vec3 pT = p1 + v1 * (0.5 * Tb);
++		pT(2) = _p_hover(2);
++		_brake.set(p1, v1, a1, pT, Tb);
++		_brake_set = true;
++	}
++
++	_brake.eval(t - T1, p, v, a);
++}
++
++void BlfControl::computeDisturbance(double t, Vec3 &Dv, Vec3 &DU) const
++{
++	// paper disturbances (fastsim.dist): Dv in newtons of the 4.34 kg vehicle -> same accelerations,
++	// DU angular accelerations; scaled by BLF_DIST_SCALE, tapered to zero after the S1 duration
++	Dv.zero();
++	DU.zero();
++	const int32_t scen = _param_scen.get();
++
++	if (!_scenario_running || (scen != 1 && scen != 2) || t < 0.0) {
++		return;
++	}
++
++	const double T1 = double(_param_s1_t.get());
++	double w = double(_param_dist_scale.get());
++
++	if (t > T1) {
++		const double s = (t - T1) / kDistTaper;
++		w *= (s < 1.0) ? 0.5 * (1.0 + cos(kPi * s)) : 0.0;
++	}
++
++	const double r = 3.0 * t + 3.15 * kPi;
++	const double d2 = exp(-(t - 3.51) * (t - 3.51) / (2.0 * 0.4 * 0.4)) * 40.0 * cos(r)
++			  / sqrt(0.09 * 0.09 * sin(r) * sin(r) + cos(r) * cos(r));
++	Dv = Vec3(1.8 * sin(t), d2, 1.4 * cos(t)) * (w / kPaperMass);
++	DU = Vec3(1.8 * cos(t), 0.5 * sin(t) + 0.5, 2.3 * sin(t)) * w;
++}
++
++blf::Vec3 BlfControl::computeWind(double t_scen, double dt)
++{
++	// scenario S3: mean wind (first-order response to BLF_WIND_SPD) along BLF_WIND_DIR plus, while a scenario runs,
++	// the 1-cosine gust sequence (BLF_WIND_GUST 1). Used only by the simulation (wind model of the Gazebo plugin).
++	const double target = double(_param_wind_spd.get());
++	const double tc = math::max(double(_param_wind_tc.get()), 0.01);
++	_wind_mean = target + (_wind_mean - target) * exp(-math::constrain(dt, 0.0, 0.1) / tc);
++	double speed = _wind_mean;
++
++	if (_param_wind_gust.get() == 1 && t_scen >= 0.0) {
++		// amplitudes +A, -A, +A with A = BLF_WIND_GAMP (default 3 m/s)
++		struct Gust { double t0, d, sign; };
++		static constexpr Gust gusts[] {{1.0, 1.0, 1.0}, {2.5, 1.0, -1.0}, {4.0, 0.5, 1.0}};
++		const double A = double(_param_wind_gamp.get());
++
++		for (const Gust &g : gusts) {
++			if (t_scen >= g.t0 && t_scen <= g.t0 + g.d) {
++				speed += 0.5 * g.sign * A * (1.0 - cos(2.0 * kPi * (t_scen - g.t0) / g.d));
++			}
++		}
++	}
++
++	const double chi = math::radians(double(_param_wind_dir.get()));
++	return Vec3(cos(chi), sin(chi), 0.0) * speed;
++}
++
++double BlfControl::stepSignal(hrt_abstime now) const
++{
++	// doublet: +A during BLF_STEP_T, -A during BLF_STEP_T, then 0
++	if (!_step_running) {
++		return 0.0;
++	}
++
++	const double t = secondsSince(_t_step_start, now);
++	const double T = double(_param_step_t.get());
++	const double A = double(_param_step_amp.get());
++	return (t < T) ? A : ((t < 2.0 * T) ? -A : 0.0);
++}
++
++// ------------------------------------------------------------------------------------------------ state machine
++
++void BlfControl::updateStateMachine(hrt_abstime now)
++{
++	const bool armed_offboard = _control_mode.flag_armed && _control_mode.flag_control_offboard_enabled;
++
++	if (!armed_offboard) {
++		if (_state != State::Idle) {
++			PX4_INFO("disengaged (armed: %d, offboard: %d)", _control_mode.flag_armed,
++				 _control_mode.flag_control_offboard_enabled);
++		}
++
++		_state = State::Idle;
++		_scenario_running = false;
++		_step_running = false;
++		_ctl.disengage();
++		return;
++	}
++
++	const double t_state = secondsSince(_t_state_start, now);
++	const double height = _p0(2) - _p_meas(2);
++
++	switch (_state) {
++	case State::Idle:
++		if (_local_position_valid && _params_valid && _last_att_sample != 0) {
++			_p0 = _p_meas;
++			_p_hover = _p0 - Vec3(0.0, 0.0, double(_param_tko_alt.get()));
++			_takeoff.set(_p0, Vec3{}, Vec3{}, _p_hover, double(_param_tko_t.get()));
++			_p_d = _p0;
++			_v_d.zero();
++			_a_d.zero();
++			_t_state_start = now;
++			_scenario_running = false;
++			_step_running = false;
++			_brake_set = false;
++			_touchdown_candidate = 0;
++			_applied_valid = false;
++			_have_alloc = false;
++			_last_sp_sample = 0;
++			setCommand(0);
++			// time origin of the controller: this attitude sample
++			_t0 = now;
++			_ctl.reset(0.0, _p_meas, _Theta, 0.0);
++			_state = State::Takeoff;
++			PX4_INFO("takeoff to %.2f m", double(_param_tko_alt.get()));
++		}
++
++		break;
++
++	case State::Takeoff: {
++			_takeoff.eval(t_state, _p_d, _v_d, _a_d);
++
++			if (t_state >= _takeoff.T) {
++				_p_d = _p_hover;
++				_v_d.zero();
++				_a_d.zero();
++				_state = State::Hover;
++				PX4_INFO("hover");
++			}
++		}
++		break;
++
++	case State::Hover: {
++			const int32_t cmd = _param_cmd.get();
++
++			if (cmd == 1 && !_scenario_running && _param_scen.get() != 0) {
++				_scenario_running = true;
++				_brake_set = false;
++				_t_scen_start = now;
++				PX4_INFO("scenario %d started (disturbance scale %.2f)", (int)_param_scen.get(),
++					 double(_param_dist_scale.get()));
++
++			} else if (cmd == 0 && _scenario_running) {
++				// scenario stopped: hover at the current reference
++				_p_hover = _p_d;
++				_scenario_running = false;
++				PX4_INFO("scenario stopped");
++
++			} else if (cmd == 2) {
++				if (_scenario_running) {
++					_p_hover = _p_d;
++					_scenario_running = false;
++				}
++
++				_step_running = false;
++				_land_start = _p_d;
++				_t_state_start = now;
++				_touchdown_candidate = 0;
++				_state = State::Land;
++				PX4_INFO("landing");
++
++			} else if (cmd == 3 && !_step_running && !_scenario_running) {
++				_step_running = true;
++				_step_axis = _param_step_ax.get();
++				_t_step_start = now;
++				PX4_INFO("step test: axis %d, amplitude %.3f, %.3f s", (int)_step_axis, double(_param_step_amp.get()),
++					 double(_param_step_t.get()));
++			}
++
++			if (_step_running && secondsSince(_t_step_start, now) > 2.0 * double(_param_step_t.get())) {
++				_step_running = false;
++				setCommand(0);
++				PX4_INFO("step test done");
++			}
++
++			if (_scenario_running && _param_scen.get() == 1) {
++				scenarioReference(secondsSince(_t_scen_start, now), _p_d, _v_d, _a_d);
++
++			} else {
++				_p_d = _p_hover;
++				_v_d.zero();
++				_a_d.zero();
++
++				if (_step_running && _step_axis >= 4 && _step_axis <= 6) {
++					_p_d(_step_axis - 4) += stepSignal(now);
++				}
++			}
++		}
++		break;
++
++	case State::Land: {
++			// vertical speed ramps to BLF_LND_VEL in kLandVelRamp, reference ends below the ground
++			const double vel = double(_param_lnd_vel.get());
++			const double z_end = _p0(2) + kLandBelowGround;
++			const double tr = kLandVelRamp;
++			double dz, vz, az;
++
++			if (t_state < tr) {
++				dz = 0.5 * vel * t_state * t_state / tr;
++				vz = vel * t_state / tr;
++				az = vel / tr;
++
++			} else {
++				dz = 0.5 * vel * tr + vel * (t_state - tr);
++				vz = vel;
++				az = 0.0;
++			}
++
++			const double z_d = _land_start(2) + dz;
++			const bool at_end = z_d >= z_end;
++			_p_d = Vec3(_land_start(0), _land_start(1), at_end ? z_end : z_d);
++			_v_d = Vec3(0.0, 0.0, at_end ? 0.0 : vz);
++			_a_d = Vec3(0.0, 0.0, at_end ? 0.0 : az);
++
++			const bool near_ground = height < kAirborneHeight && fabs(_v_meas(2)) < 0.2;
++
++			if (near_ground || _land_detected.ground_contact || _land_detected.maybe_landed || _land_detected.landed) {
++				if (_touchdown_candidate == 0) {
++					_touchdown_candidate = now;
++				}
++
++			} else {
++				_touchdown_candidate = 0;
++			}
++
++			if (_touchdown_candidate != 0 && now - _touchdown_candidate > 300_ms) {
++				_touchdown_T0 = _T_cmd;
++				_t_state_start = now;
++				_state = State::Touchdown;
++				PX4_INFO("touchdown");
++			}
++		}
++		break;
++
++	case State::Touchdown:
++		break;
++	}
++
++	_hold_d = (_state == State::Takeoff && height < kAirborneHeight)
++		  || ((_state == State::Land || _state == State::Touchdown) && height < kLandHoldHeight);
++}
++
++// ------------------------------------------------------------------------------------------------ main loop
++
++void BlfControl::Run()
++{
++	if (should_exit()) {
++		_vehicle_attitude_sub.unregisterCallback();
++		exit_and_cleanup();
++		return;
++	}
++
++	perf_begin(_loop_perf);
++
++	if (_parameter_update_sub.updated()) {
++		parameter_update_s param_update;
++		_parameter_update_sub.copy(&param_update);
++		updateParams();
++		parametersUpdated();
++	}
++
++	vehicle_attitude_s attitude;
++
++	if (!_vehicle_attitude_sub.update(&attitude)) {
++		perf_end(_loop_perf);
++		return;
++	}
++
++	const hrt_abstime now = attitude.timestamp_sample;
++
++	if (now <= _last_att_sample) {
++		// repeated or out-of-order sample: nothing new to control
++		perf_count(_dt_skip_perf);
++		perf_end(_loop_perf);
++		return;
++	}
++
++	_dt = (_last_att_sample != 0) ? (now - _last_att_sample) * 1e-6 : 0.0;
++	_last_att_sample = now;
++	const matrix::Eulerf eul{matrix::Quatf(attitude.q)};
++	const Vec3 Theta(eul.phi(), eul.theta(), eul.psi());
++	_Theta = Theta;
++
++	_vehicle_control_mode_sub.update(&_control_mode);
++	_vehicle_land_detected_sub.update(&_land_detected);
++	_control_allocator_status_sub.update(&_allocator_status);
++
++	if (_px4) {
++		// S2: setpoints of the PX4 cascade, logged with the definitions of this module
++		vehicle_attitude_setpoint_s attitude_setpoint;
++
++		if (_vehicle_attitude_setpoint_sub.update(&attitude_setpoint)) {
++			const matrix::Eulerf e{matrix::Quatf(attitude_setpoint.q_d)};
++			_Theta_sp = Vec3(e.phi(), e.theta(), e.psi());
++		}
++
++		vehicle_thrust_setpoint_s thrust_setpoint;
++
++		if (_vehicle_thrust_setpoint_sub.update(&thrust_setpoint)) {
++			_thrust_norm = -thrust_setpoint.xyz[2];
++		}
++
++		vehicle_torque_setpoint_s torque_setpoint;
++
++		if (_vehicle_torque_setpoint_sub.update(&torque_setpoint)) {
++			_torque_norm = Vector3f(torque_setpoint.xyz);
++		}
++	}
++
++	vehicle_angular_velocity_s angular_velocity;
++
++	if (_vehicle_angular_velocity_sub.update(&angular_velocity)) {
++		_omega = Vec3(angular_velocity.xyz[0], angular_velocity.xyz[1], angular_velocity.xyz[2]);
++	}
++
++	bool new_position = false;
++	hrt_abstime pos_sample = 0;
++	vehicle_local_position_s local_position;
++
++	if (_vehicle_local_position_sub.update(&local_position)) {
++		_local_position_valid = local_position.xy_valid && local_position.z_valid
++					&& local_position.v_xy_valid && local_position.v_z_valid;
++
++		if (local_position.timestamp_sample > _last_pos_sample) {
++			_p_meas = Vec3(local_position.x, local_position.y, local_position.z);
++			_v_meas = Vec3(local_position.vx, local_position.vy, local_position.vz);
++			_last_pos_sample = local_position.timestamp_sample;
++			pos_sample = local_position.timestamp_sample;
++			new_position = true;
++		}
++	}
++
++	// ---- thrust/torque applied over the previous control interval: the allocator output (actuator_motors after
++	// desaturation and clipping, times the rotor effectiveness; BLF_OBS_ALLOC = 1), normally the one for the
++	// previous setpoint, else the latest one, which the motors still apply; or the setpoint as sent (spec)
++	_module_sat_flags = 0;
++	_applied_valid = false;
++	_applied_from_motors = false;
++	actuator_motors_s motors;
++	const bool motors_updated = _actuator_motors_sub.update(&motors);
++
++	if (motors_updated && _num_rotors > 0) {
++		double T = 0.0;
++		Vec3 tau{};
++
++		for (int i = 0; i < _num_rotors; i++) {
++			const float c = PX4_ISFINITE(motors.control[i]) ? motors.control[i] : 0.f;
++			T -= _rotor_thrust_z[i] * (double)c;
++			tau += _rotor_moment[i] * (double)c;
++		}
++
++		_T_alloc = T;
++		_tau_alloc = tau;
++		_have_alloc = true;
++	}
++
++	if (_last_sp_sample != 0) {
++		if (_param_obs_alloc.get() == 1 && _have_alloc) {
++			_T_applied = _T_alloc;
++			_tau_applied = _tau_alloc;
++			_applied_from_motors = true;
++
++		} else {
++			_T_applied = (double)_thrust_norm * double(_param_fmax.get());
++			_tau_applied = Vec3((double)_torque_norm(0) * double(_param_tqmax_x.get()),
++					    (double)_torque_norm(1) * double(_param_tqmax_y.get()),
++					    (double)_torque_norm(2) * double(_param_tqmax_z.get()));
++		}
++
++		_applied_valid = true;
++	}
++
++	if (_px4 && _have_alloc) {
++		// S2: allocated thrust/torque for the log
++		_T_applied = _T_alloc;
++		_tau_applied = _tau_alloc;
++		_applied_from_motors = true;
++	}
++
++	// ---- flight phase, reference, disturbance
++	updateStateMachine(now);
++
++	const double t_scen = _scenario_running ? secondsSince(_t_scen_start, now) : -1.0;
++	computeDisturbance(t_scen, _Dv_true, _DU_true);
++
++	blf_wrench_s wrench{};
++	const Vec3 F_ext = _Dv_true * _P.m;
++	const Vec3 tau_ext = _P.J.emult(_DU_true);
++
++	_wind = computeWind(t_scen, _dt);
++
++	for (int i = 0; i < 3; i++) {
++		wrench.force_ned[i] = (float)F_ext(i);
++		wrench.torque_frd[i] = (float)tau_ext(i);
++		wrench.wind_ned[i] = (float)_wind(i);
++	}
++
++	wrench.wind_enabled = _param_wind_en.get() == 1;
++
++	wrench.timestamp = hrt_absolute_time();
++	_blf_wrench_pub.publish(wrench);
++
++	// ---- control
++	const bool engaged = _state != State::Idle;
++
++	if (!_px4 && engaged && _state != State::Touchdown && _ctl.engaged()) {
++		blf::Measurements m;
++		m.t = (now - _t0) * 1e-6;
++		m.Theta = Theta;
++		m.new_position = new_position;
++		m.t_position = (pos_sample > _t0) ? (pos_sample - _t0) * 1e-6 : 0.0;
++		m.p = _p_meas;
++		m.v = _v_meas;
++		m.Upsilon = blf::eulerRates(Theta, _omega);
++		m.applied_valid = _applied_valid;
++		m.T_applied = _T_applied;
++		m.tau_applied = _tau_applied;
++
++		_ctl.setHoldDisturbances(_hold_d);
++		const blf::Reference ref{_p_d, _v_d, _a_d};
++		_out = _ctl.step(m, ref);
++		_T_cmd = _out.T;
++		_tau_cmd = _out.tau;
++
++		// step test (torque/thrust doublet added to the command; seen by the observers as applied input)
++		if (_step_running && _step_axis >= 0 && _step_axis <= 3) {
++			const double s = stepSignal(now);
++
++			if (_step_axis == 3) {
++				_T_cmd += s;
++
++			} else {
++				_tau_cmd(_step_axis) += s;
++			}
++		}
++
++	} else if (_px4 && engaged) {
++		// S2: the PX4 cascade flies. Thrust/torque setpoints of mc_rate_control; errors with the definitions of
++		// this module: position (EKF sample propagated to this sample with the EKF velocity) and velocity with
++		// respect to the reference, attitude with respect to the attitude setpoint of mc_pos_control
++		_T_cmd = double(_thrust_norm) * double(_param_fmax.get());
++		_tau_cmd = Vec3(double(_torque_norm(0)) * double(_param_tqmax_x.get()),
++				double(_torque_norm(1)) * double(_param_tqmax_y.get()),
++				double(_torque_norm(2)) * double(_param_tqmax_z.get()));
++		_out = blf::Output{};
++		const double dt_pos = (now > _last_pos_sample) ? (now - _last_pos_sample) * 1e-6 : 0.0;
++		_out.e_p = _p_meas + _v_meas * dt_pos - _p_d;
++		_out.e_v_hat = _v_meas - _v_d;
++		_out.Theta = Theta;
++		_out.Theta_d = _Theta_sp;
++		_out.Theta_f = _Theta_sp;
++		Vec3 eta = Theta - _Theta_sp;
++		eta(2) = blf::wrapPi(eta(2));
++		_out.eta = eta;
++
++	} else if (_state == State::Touchdown) {
++		const double s = secondsSince(_t_state_start, now) / kTouchdownRampTime;
++		_T_cmd = _touchdown_T0 * math::max(1.0 - s, 0.0);
++		_tau_cmd.zero();
++		_out = blf::Output{};
++
++	} else {
++		_T_cmd = 0.0;
++		_tau_cmd.zero();
++		_out = blf::Output{};
++	}
++
++	// ---- normalized setpoints (scripts/normalization.py): thrust first, the allocator runs on the torque
++	if (_px4) {
++		// S2: saturation of the PX4 setpoints (normalized limits) and of the allocator
++		if (engaged) {
++			_module_sat_flags |= (_thrust_norm >= 0.999f || _thrust_norm <= 0.001f) ? blf::SAT_THRUST_NORM : 0u;
++
++			for (int i = 0; i < 3; i++) {
++				_module_sat_flags |= (fabsf(_torque_norm(i)) >= 0.999f) ? (blf::SAT_TORQUE_R << i) : 0u;
++			}
++
++			if (_allocator_status.timestamp != 0) {
++				_module_sat_flags |= _allocator_status.torque_setpoint_achieved ? 0u : blf::SAT_ALLOC_TAU;
++				_module_sat_flags |= _allocator_status.thrust_setpoint_achieved ? 0u : blf::SAT_ALLOC_THR;
++			}
++		}
++
++	} else if (engaged) {
++		const double fmax = double(_param_fmax.get());
++		const Vec3 tqmax(double(_param_tqmax_x.get()), double(_param_tqmax_y.get()), double(_param_tqmax_z.get()));
++		const double tn = _T_cmd / fmax;
++		_thrust_norm = (float)math::constrain(tn, 0.0, 1.0);
++		_module_sat_flags |= (tn > 1.0 || tn < 0.0) ? blf::SAT_THRUST_NORM : 0u;
++
++		for (int i = 0; i < 3; i++) {
++			const double qn = _tau_cmd(i) / tqmax(i);
++			_torque_norm(i) = (float)math::constrain(qn, -1.0, 1.0);
++			_module_sat_flags |= (fabs(qn) > 1.0) ? (blf::SAT_TORQUE_R << i) : 0u;
++		}
++
++		if (_allocator_status.timestamp != 0) {
++			_module_sat_flags |= _allocator_status.torque_setpoint_achieved ? 0u : blf::SAT_ALLOC_TAU;
++			_module_sat_flags |= _allocator_status.thrust_setpoint_achieved ? 0u : blf::SAT_ALLOC_THR;
++		}
++
++		vehicle_thrust_setpoint_s thrust_setpoint{};
++		thrust_setpoint.timestamp_sample = now;
++		thrust_setpoint.xyz[2] = -_thrust_norm;
++		thrust_setpoint.timestamp = hrt_absolute_time();
++		_vehicle_thrust_setpoint_pub.publish(thrust_setpoint);
++
++		vehicle_torque_setpoint_s torque_setpoint{};
++		torque_setpoint.timestamp_sample = now;
++		_torque_norm.copyTo(torque_setpoint.xyz);
++		torque_setpoint.timestamp = hrt_absolute_time();
++		_vehicle_torque_setpoint_pub.publish(torque_setpoint);
++		_last_sp_sample = now;
++
++	} else {
++		_thrust_norm = 0.f;
++		_torque_norm.zero();
++		_last_sp_sample = 0;
++		_applied_valid = false;
++	}
++
++	// ---- offboard heartbeat (thrust and torque from this module; S2: position control of the PX4 cascade)
++	const hrt_abstime t_wall = hrt_absolute_time();
++
++	if (t_wall - _last_offboard_pub > 20_ms) {
++		offboard_control_mode_s ocm{};
++		ocm.thrust_and_torque = !_px4;
++		ocm.position = _px4;
++		ocm.timestamp = t_wall;
++		_offboard_control_mode_pub.publish(ocm);
++		_last_offboard_pub = t_wall;
++	}
++
++	// ---- reference: for logging (every 20 ms); S2: the setpoint of mc_pos_control (every sample, the current
++	// position while idle so that Offboard can be engaged on the ground)
++	if (_px4 || (engaged && t_wall - _last_traj_pub >= 20_ms)) {
++		trajectory_setpoint_s ts{};
++
++		if (engaged) {
++			Vector3f(_p_d(0), _p_d(1), _p_d(2)).copyTo(ts.position);
++			Vector3f(_v_d(0), _v_d(1), _v_d(2)).copyTo(ts.velocity);
++			Vector3f(_a_d(0), _a_d(1), _a_d(2)).copyTo(ts.acceleration);
++
++		} else {
++			Vector3f(_p_meas(0), _p_meas(1), _p_meas(2)).copyTo(ts.position);
++			ts.velocity[0] = ts.velocity[1] = ts.velocity[2] = 0.f;
++			ts.acceleration[0] = ts.acceleration[1] = ts.acceleration[2] = NAN;
++		}
++
++		ts.jerk[0] = ts.jerk[1] = ts.jerk[2] = NAN;
++		ts.yaw = (float)(double(_param_psi_d.get()) * kPi / 180.0);
++		ts.yawspeed = 0.f;
++		ts.timestamp = t_wall;
++		_trajectory_setpoint_pub.publish(ts);
++		_last_traj_pub = t_wall;
++	}
++
++	// ---- debug / log (every sample)
++	blf_debug_s dbg{};
++	dbg.timestamp_sample = now;
++	dbg.state = static_cast<uint8_t>(_state);
++	dbg.flags = (_P.comp ? blf_debug_s::FLAG_COMP : 0) | (_P.of ? blf_debug_s::FLAG_OF : 0)
++		    | (_scenario_running ? blf_debug_s::FLAG_SCENARIO : 0) | (new_position ? blf_debug_s::FLAG_NEW_POS : 0)
++		    | (_hold_d ? blf_debug_s::FLAG_HOLD_D : 0) | (_applied_from_motors ? blf_debug_s::FLAG_APPLIED : 0);
++	dbg.t_scen = (float)t_scen;
++	dbg.dt = (float)_dt;
++	dbg.dt_pos = (float)_out.T_pos_update;
++	auto cp = [](const Vec3 & v, float * dst) { dst[0] = (float)v(0); dst[1] = (float)v(1); dst[2] = (float)v(2); };
++	cp(_out.e_p + _p_d, dbg.p);
++	cp(_p_meas, dbg.p_meas);
++	cp(_v_meas, dbg.v);
++	cp(_p_d, dbg.p_d);
++	cp(_v_d, dbg.v_d);
++	cp(_a_d, dbg.a_d);
++	cp(_out.e_p, dbg.e_p);
++	cp(_v_meas - _v_d, dbg.e_v);
++	cp(_out.e_v_hat, dbg.e_v_hat);
++	cp(_out.alpha, dbg.alpha);
++	cp(_out.alpha_dot, dbg.alpha_dot);
++	cp(_out.xi_hat, dbg.xi_hat);
++	cp(_out.u, dbg.u);
++	dbg.thrust = (float)_T_cmd;
++	cp(_tau_cmd, dbg.tau);
++	cp(_out.Theta, dbg.theta);
++	cp(_out.Theta_d, dbg.theta_d);
++	cp(_out.Theta_f, dbg.theta_f);
++	cp(_out.dTheta_f, dbg.dtheta_f);
++	cp(_out.ddTheta_f, dbg.ddtheta_f);
++	cp(_out.eta, dbg.e_theta);
++	cp(_out.beta, dbg.beta);
++	cp(_out.zeta_hat, dbg.zeta_hat);
++	cp(blf::eulerRates(Theta, _omega), dbg.upsilon);
++	cp(_out.p_hat, dbg.p_hat);
++	cp(_out.v_hat, dbg.v_hat);
++	cp(_out.Dv_hat, dbg.dv_hat);
++	cp(_out.Theta_hat, dbg.theta_hat);
++	cp(_out.Upsilon_hat, dbg.upsilon_hat);
++	cp(_out.DU_hat, dbg.du_hat);
++	dbg.thrust_model = (float)_out.T_model;
++	cp(_out.tau_model, dbg.tau_model);
++	dbg.thrust_applied = (float)_T_applied;
++	cp(_tau_applied, dbg.tau_applied);
++	dbg.thrust_norm = _thrust_norm;
++	_torque_norm.copyTo(dbg.torque_norm);
++	cp(_Dv_true, dbg.dv_true);
++	cp(_DU_true, dbg.du_true);
++	dbg.sat_flags = _out.sat_flags | _module_sat_flags;
++	dbg.timestamp = hrt_absolute_time();
++	_blf_debug_pub.publish(dbg);
++
++	perf_end(_loop_perf);
++}
++
++// ------------------------------------------------------------------------------------------------ module boilerplate
++
++int BlfControl::task_spawn(int argc, char *argv[])
++{
++	BlfControl *instance = new BlfControl();
++
++	if (instance) {
++		_object.store(instance);
++		_task_id = task_id_is_work_queue;
++
++		if (instance->init()) {
++			return PX4_OK;
++		}
++
++	} else {
++		PX4_ERR("alloc failed");
++	}
++
++	delete instance;
++	_object.store(nullptr);
++	_task_id = -1;
++
++	return PX4_ERROR;
++}
++
++int BlfControl::print_status()
++{
++	static constexpr const char *state_names[] = {"idle", "takeoff", "hover", "land", "touchdown"};
++	PX4_INFO("state: %s, compensation: %s, output feedback: %s, scenario: %s, params %s",
++		 state_names[static_cast<int>(_state)], _P.comp ? "on" : "off", _P.of ? "on" : "off",
++		 _scenario_running ? "running" : "off", _params_valid ? "valid" : "INVALID");
++	PX4_INFO("Dv_hat: [%.3f %.3f %.3f] m/s^2, DU_hat: [%.3f %.3f %.3f] rad/s^2",
++		 _out.Dv_hat(0), _out.Dv_hat(1), _out.Dv_hat(2), _out.DU_hat(0), _out.DU_hat(1), _out.DU_hat(2));
++	PX4_INFO("T: %.3f N (norm %.3f), tau: [%.4f %.4f %.4f] N m, applied T %.3f N", _T_cmd, (double)_thrust_norm,
++		 _tau_cmd(0), _tau_cmd(1), _tau_cmd(2), _T_applied);
++	PX4_INFO("e_p: [%.3f %.3f %.3f] m, e_Theta: [%.3f %.3f %.3f] rad, dt %.4f s", _out.e_p(0), _out.e_p(1),
++		 _out.e_p(2), _out.eta(0), _out.eta(1), _out.eta(2), _dt);
++	PX4_INFO("rotors from CA_ROTOR*: %d", _num_rotors);
++	perf_print_counter(_loop_perf);
++	perf_print_counter(_dt_skip_perf);
++	return 0;
++}
++
++int BlfControl::custom_command(int argc, char *argv[])
++{
++	return print_usage("unknown command");
++}
++
++int BlfControl::print_usage(const char *reason)
++{
++	if (reason) {
++		PX4_WARN("%s\n", reason);
++	}
++
++	PRINT_MODULE_DESCRIPTION(
++		R"DESCR_STR(
++### Description
++Robust output-feedback control with predefined state boundaries for multirotors
++(barrier Lyapunov functions + extended high-gain observers). Replaces
++mc_pos_control, mc_att_control, mc_rate_control and flight_mode_manager; runs on
++every vehicle_attitude sample and publishes normalized thrust and torque setpoints
++to the control allocator while the vehicle is armed in Offboard mode
++(thrust_and_torque), takeoff and landing included.
++
++Flight commands: BLF_CMD (0 hover, 1 start scenario, 2 land, 3 step test).
++BLF_COMP switches the disturbance compensation, BLF_OF output/state feedback.
++)DESCR_STR");
++
++	PRINT_MODULE_USAGE_NAME("blf_control", "controller");
++	PRINT_MODULE_USAGE_COMMAND("start");
++	PRINT_MODULE_USAGE_DEFAULT_COMMANDS();
++
++	return 0;
++}
++
++extern "C" __EXPORT int blf_control_main(int argc, char *argv[])
++{
++	return BlfControl::main(argc, argv);
++}
+diff --git a/src/modules/blf_control/BlfControl.hpp b/src/modules/blf_control/BlfControl.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..346d02d123a751e20ff80c2cce059e487848ad5f
+--- /dev/null
++++ b/src/modules/blf_control/BlfControl.hpp
+@@ -0,0 +1,324 @@
++/****************************************************************************
++ *
++ *   Copyright (c) 2026 PX4 Development Team. All rights reserved.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ *
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in
++ *    the documentation and/or other materials provided with the
++ *    distribution.
++ * 3. Neither the name PX4 nor the names of its contributors may be
++ *    used to endorse or promote products derived from this software
++ *    without specific prior written permission.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
++ * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
++ * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
++ * FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
++ * COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
++ * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
++ * BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS
++ * OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED
++ * AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
++ * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
++ * ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
++ * POSSIBILITY OF SUCH DAMAGE.
++ *
++ ****************************************************************************/
++
++/**
++ * @file BlfControl.hpp
++ *
++ * blf_control: robust output-feedback control with predefined state boundaries
++ * (barrier Lyapunov functions + extended high-gain observers) for multirotors.
++ * Replaces mc_pos_control, mc_att_control, mc_rate_control and flight_mode_manager:
++ * runs on every vehicle_attitude sample, measures only the position
++ * (vehicle_local_position) and the attitude (vehicle_attitude) in output feedback,
++ * and publishes normalized thrust/torque setpoints to the control allocator.
++ * The vehicle is flown in Offboard mode (thrust_and_torque), takeoff and landing
++ * included, with the module's own references.
++ * With BLF_PX4 = 1 (scenario S2) the standard PX4 cascade flies instead: the module
++ * publishes the same references as an offboard position setpoint, the disturbances
++ * and the log.
++ */
++
++#pragma once
++
++#include "BlfCore.hpp"
++
++#include <lib/perf/perf_counter.h>
++#include <px4_platform_common/defines.h>
++#include <px4_platform_common/module.h>
++#include <px4_platform_common/module_params.h>
++#include <px4_platform_common/px4_work_queue/WorkItem.hpp>
++#include <uORB/Publication.hpp>
++#include <uORB/Subscription.hpp>
++#include <uORB/SubscriptionCallback.hpp>
++#include <uORB/SubscriptionInterval.hpp>
++#include <uORB/topics/actuator_motors.h>
++#include <uORB/topics/blf_debug.h>
++#include <uORB/topics/blf_wrench.h>
++#include <uORB/topics/control_allocator_status.h>
++#include <uORB/topics/offboard_control_mode.h>
++#include <uORB/topics/parameter_update.h>
++#include <uORB/topics/trajectory_setpoint.h>
++#include <uORB/topics/vehicle_angular_velocity.h>
++#include <uORB/topics/vehicle_attitude.h>
++#include <uORB/topics/vehicle_attitude_setpoint.h>
++#include <uORB/topics/vehicle_control_mode.h>
++#include <uORB/topics/vehicle_land_detected.h>
++#include <uORB/topics/vehicle_local_position.h>
++#include <uORB/topics/vehicle_thrust_setpoint.h>
++#include <uORB/topics/vehicle_torque_setpoint.h>
++
++using namespace time_literals;
++
++class BlfControl : public ModuleBase<BlfControl>, public ModuleParams, public px4::WorkItem
++{
++public:
++	BlfControl();
++	~BlfControl() override;
++
++	/** @see ModuleBase */
++	static int task_spawn(int argc, char *argv[]);
++
++	/** @see ModuleBase */
++	static int custom_command(int argc, char *argv[]);
++
++	/** @see ModuleBase */
++	static int print_usage(const char *reason = nullptr);
++
++	/** @see ModuleBase::print_status() */
++	int print_status() override;
++
++	bool init();
++
++private:
++	enum class State : uint8_t {
++		Idle = blf_debug_s::STATE_IDLE,
++		Takeoff = blf_debug_s::STATE_TAKEOFF,
++		Hover = blf_debug_s::STATE_HOVER,
++		Land = blf_debug_s::STATE_LAND,
++		Touchdown = blf_debug_s::STATE_TOUCHDOWN,
++	};
++
++	/** quintic p(s) = sum c_k s^k from (p0, v0, a0) to (pT, 0, 0) in time T */
++	struct Quintic {
++		blf::Vec3 c[6] {};
++		double T{1.0};
++		void set(const blf::Vec3 &p0, const blf::Vec3 &v0, const blf::Vec3 &a0, const blf::Vec3 &pT, double T_);
++		void eval(double s, blf::Vec3 &p, blf::Vec3 &v, blf::Vec3 &a) const;
++	};
++
++	void Run() override;
++
++	void parametersUpdated();
++	void readRotorGeometry();
++	void setCommand(int32_t cmd);
++	void updateStateMachine(hrt_abstime now);
++	void scenarioReference(double t, blf::Vec3 &p, blf::Vec3 &v, blf::Vec3 &a);
++	void computeDisturbance(double t, blf::Vec3 &Dv, blf::Vec3 &DU) const;
++	blf::Vec3 computeWind(double t_scen, double dt);
++	double stepSignal(hrt_abstime now) const;
++	double secondsSince(hrt_abstime t0, hrt_abstime now) const { return (now > t0) ? (now - t0) * 1e-6 : 0.0; }
++
++	// uORB
++	uORB::SubscriptionCallbackWorkItem _vehicle_attitude_sub{this, ORB_ID(vehicle_attitude)};
++
++	uORB::Subscription _actuator_motors_sub{ORB_ID(actuator_motors)};
++	uORB::Subscription _control_allocator_status_sub{ORB_ID(control_allocator_status)};
++	uORB::Subscription _vehicle_angular_velocity_sub{ORB_ID(vehicle_angular_velocity)};
++	uORB::Subscription _vehicle_control_mode_sub{ORB_ID(vehicle_control_mode)};
++	uORB::Subscription _vehicle_land_detected_sub{ORB_ID(vehicle_land_detected)};
++	uORB::Subscription _vehicle_local_position_sub{ORB_ID(vehicle_local_position)};
++	// BLF_PX4 = 1: setpoints of the PX4 cascade (logging)
++	uORB::Subscription _vehicle_attitude_setpoint_sub{ORB_ID(vehicle_attitude_setpoint)};
++	uORB::Subscription _vehicle_thrust_setpoint_sub{ORB_ID(vehicle_thrust_setpoint)};
++	uORB::Subscription _vehicle_torque_setpoint_sub{ORB_ID(vehicle_torque_setpoint)};
++
++	uORB::SubscriptionInterval _parameter_update_sub{ORB_ID(parameter_update), 100_ms};
++
++	uORB::Publication<blf_debug_s>                _blf_debug_pub{ORB_ID(blf_debug)};
++	uORB::Publication<blf_wrench_s>               _blf_wrench_pub{ORB_ID(blf_wrench)};
++	uORB::Publication<offboard_control_mode_s>    _offboard_control_mode_pub{ORB_ID(offboard_control_mode)};
++	uORB::Publication<trajectory_setpoint_s>      _trajectory_setpoint_pub{ORB_ID(trajectory_setpoint)};
++	uORB::Publication<vehicle_thrust_setpoint_s>  _vehicle_thrust_setpoint_pub{ORB_ID(vehicle_thrust_setpoint)};
++	uORB::Publication<vehicle_torque_setpoint_s>  _vehicle_torque_setpoint_pub{ORB_ID(vehicle_torque_setpoint)};
++
++	vehicle_control_mode_s _control_mode{};
++	vehicle_land_detected_s _land_detected{};
++	control_allocator_status_s _allocator_status{};
++
++	State _state{State::Idle};
++	bool _px4{false};                  ///< BLF_PX4 = 1: the PX4 cascade flies, this module gives reference/disturbance/log
++	blf::Vec3 _Theta_sp{};             ///< BLF_PX4 = 1: attitude setpoint of mc_pos_control (Euler ZYX)
++
++	// controller
++	blf::Controller _ctl{};
++	blf::Params _P{};
++	bool _params_valid{false};
++	hrt_abstime _t0{0};                ///< engagement time (time origin of the controller)
++
++	// measurements
++	hrt_abstime _last_att_sample{0};
++	hrt_abstime _last_pos_sample{0};
++	blf::Vec3 _p_meas{};
++	blf::Vec3 _v_meas{};
++	blf::Vec3 _omega{};
++	blf::Vec3 _Theta{};
++	bool _local_position_valid{false};
++	double _dt{0.0};
++
++	// reference and flight phases
++	blf::Vec3 _p0{};                   ///< position at arming (ground)
++	blf::Vec3 _p_hover{};              ///< hover point
++	blf::Vec3 _p_d{}, _v_d{}, _a_d{};
++	hrt_abstime _t_state_start{0};
++	hrt_abstime _t_scen_start{0};
++	bool _scenario_running{false};
++	Quintic _takeoff{};
++	Quintic _brake{};
++	bool _brake_set{false};
++	blf::Vec3 _land_start{};
++	hrt_abstime _touchdown_candidate{0};
++	double _touchdown_T0{0.0};
++	bool _hold_d{false};
++
++	// step test
++	hrt_abstime _t_step_start{0};
++	bool _step_running{false};
++	int32_t _step_axis{0};
++
++	// setpoints and applied wrench
++	double _T_cmd{0.0};
++	blf::Vec3 _tau_cmd{};
++	float _thrust_norm{0.f};
++	matrix::Vector3f _torque_norm{};
++	hrt_abstime _last_sp_sample{0};
++	bool _applied_valid{false};
++	bool _applied_from_motors{false};
++	double _T_applied{0.0};
++	blf::Vec3 _tau_applied{};
++	bool _have_alloc{false};	///< an allocator output has been received since the controller was engaged
++	double _T_alloc{0.0};		///< thrust of the latest allocator output [N]
++	blf::Vec3 _tau_alloc{};		///< torque of the latest allocator output [N m]
++	uint32_t _module_sat_flags{0};
++
++	// rotor geometry (CA_ROTOR*) for the applied wrench
++	static constexpr int kMaxRotors = 8;
++	int _num_rotors{0};
++	double _rotor_thrust_z[kMaxRotors] {};    ///< Fz per unit rotor command [N] (negative up)
++	blf::Vec3 _rotor_moment[kMaxRotors] {};   ///< moment per unit rotor command [N m]
++
++	// disturbance
++	blf::Vec3 _Dv_true{};
++	blf::Vec3 _DU_true{};
++	double _wind_mean{0.0};            ///< mean wind speed (first-order response to BLF_WIND_SPD) [m/s]
++	blf::Vec3 _wind{};                 ///< wind velocity of the simulation (S3), NED [m/s]
++
++	int32_t _last_cmd{0};
++	hrt_abstime _last_offboard_pub{0};
++	hrt_abstime _last_traj_pub{0};
++	blf::Output _out{};
++
++	perf_counter_t _loop_perf;
++	perf_counter_t _dt_skip_perf;
++
++	DEFINE_PARAMETERS(
++		(ParamFloat<px4::params::BLF_K_X>) _param_k_x,
++		(ParamFloat<px4::params::BLF_K_Y>) _param_k_y,
++		(ParamFloat<px4::params::BLF_K_Z>) _param_k_z,
++		(ParamFloat<px4::params::BLF_SIG_X>) _param_sig_x,
++		(ParamFloat<px4::params::BLF_SIG_Y>) _param_sig_y,
++		(ParamFloat<px4::params::BLF_SIG_Z>) _param_sig_z,
++		(ParamFloat<px4::params::BLF_KAP_R>) _param_kap_r,
++		(ParamFloat<px4::params::BLF_KAP_P>) _param_kap_p,
++		(ParamFloat<px4::params::BLF_KAP_Y>) _param_kap_y,
++		(ParamFloat<px4::params::BLF_MU_R>) _param_mu_r,
++		(ParamFloat<px4::params::BLF_MU_P>) _param_mu_p,
++		(ParamFloat<px4::params::BLF_MU_Y>) _param_mu_y,
++		(ParamFloat<px4::params::BLF_LP_X>) _param_lp_x,
++		(ParamFloat<px4::params::BLF_LP_Y>) _param_lp_y,
++		(ParamFloat<px4::params::BLF_LP_Z>) _param_lp_z,
++		(ParamFloat<px4::params::BLF_MV_X>) _param_mv_x,
++		(ParamFloat<px4::params::BLF_MV_Y>) _param_mv_y,
++		(ParamFloat<px4::params::BLF_MV_Z>) _param_mv_z,
++		(ParamFloat<px4::params::BLF_LT_R>) _param_lt_r,
++		(ParamFloat<px4::params::BLF_LT_P>) _param_lt_p,
++		(ParamFloat<px4::params::BLF_LT_Y>) _param_lt_y,
++		(ParamFloat<px4::params::BLF_WF>) _param_wf,
++		(ParamFloat<px4::params::BLF_WF_YAW>) _param_wf_yaw,
++		(ParamFloat<px4::params::BLF_FLT_VMAX>) _param_flt_vmax,
++		(ParamFloat<px4::params::BLF_FLT_AMAX_RP>) _param_flt_amax_rp,
++		(ParamFloat<px4::params::BLF_FLT_AMAX_Y>) _param_flt_amax_y,
++		(ParamFloat<px4::params::BLF_EPS_A>) _param_eps_a,
++		(ParamFloat<px4::params::BLF_EPS_B>) _param_eps_b,
++		(ParamFloat<px4::params::BLF_A1>) _param_a1,
++		(ParamFloat<px4::params::BLF_A2>) _param_a2,
++		(ParamFloat<px4::params::BLF_A3>) _param_a3,
++		(ParamFloat<px4::params::BLF_B1>) _param_b1,
++		(ParamFloat<px4::params::BLF_B2>) _param_b2,
++		(ParamFloat<px4::params::BLF_B3>) _param_b3,
++		(ParamFloat<px4::params::BLF_TAU_MOT>) _param_tau_mot,
++		(ParamFloat<px4::params::BLF_TAU_MOT_Y>) _param_tau_mot_y,
++		(ParamInt<px4::params::BLF_OBS_ALLOC>) _param_obs_alloc,
++		(ParamInt<px4::params::BLF_EXACT_MAP>) _param_exact_map,
++		(ParamInt<px4::params::BLF_TILT_MEASYAW>) _param_tilt_meas_yaw,
++		(ParamFloat<px4::params::BLF_TILT_YAW_TC>) _param_tilt_yaw_tc,
++		(ParamInt<px4::params::BLF_SAFE_EXT>) _param_safe_ext,
++		(ParamFloat<px4::params::BLF_SAFE_RHO>) _param_safe_rho,
++		(ParamInt<px4::params::BLF_XI_BARRIER>) _param_xi_barrier,
++		(ParamFloat<px4::params::BLF_B_X>) _param_b_x,
++		(ParamFloat<px4::params::BLF_B_Y>) _param_b_y,
++		(ParamFloat<px4::params::BLF_B_Z>) _param_b_z,
++		(ParamFloat<px4::params::BLF_GAM_X>) _param_gam_x,
++		(ParamFloat<px4::params::BLF_GAM_Y>) _param_gam_y,
++		(ParamFloat<px4::params::BLF_GAM_Z>) _param_gam_z,
++		(ParamFloat<px4::params::BLF_SIGB_X>) _param_sigb_x,
++		(ParamFloat<px4::params::BLF_SIGB_Y>) _param_sigb_y,
++		(ParamFloat<px4::params::BLF_SIGB_Z>) _param_sigb_z,
++		(ParamInt<px4::params::BLF_EXMAP_F>) _param_exmap_f,
++		(ParamInt<px4::params::BLF_COMP>) _param_comp,
++		(ParamInt<px4::params::BLF_COMP_MASK>) _param_comp_mask,
++		(ParamInt<px4::params::BLF_OF>) _param_of,
++		(ParamFloat<px4::params::BLF_DSAT>) _param_dsat,
++		(ParamFloat<px4::params::BLF_TILT_MAX>) _param_tilt_max,
++		(ParamFloat<px4::params::BLF_U3_MIN>) _param_u3_min,
++		(ParamFloat<px4::params::BLF_T_MAX>) _param_t_max,
++		(ParamInt<px4::params::BLF_SAT_VPRIO>) _param_sat_vprio,
++		(ParamInt<px4::params::BLF_PPRED>) _param_ppred,
++		(ParamFloat<px4::params::BLF_MASS>) _param_mass,
++		(ParamFloat<px4::params::BLF_JXX>) _param_jxx,
++		(ParamFloat<px4::params::BLF_JYY>) _param_jyy,
++		(ParamFloat<px4::params::BLF_JZZ>) _param_jzz,
++		(ParamFloat<px4::params::BLF_FMAX>) _param_fmax,
++		(ParamFloat<px4::params::BLF_TQMAX_X>) _param_tqmax_x,
++		(ParamFloat<px4::params::BLF_TQMAX_Y>) _param_tqmax_y,
++		(ParamFloat<px4::params::BLF_TQMAX_Z>) _param_tqmax_z,
++		(ParamFloat<px4::params::BLF_PSI_D>) _param_psi_d,
++		(ParamInt<px4::params::BLF_CMD>) _param_cmd,
++		(ParamInt<px4::params::BLF_PX4>) _param_px4,
++		(ParamInt<px4::params::BLF_SCEN>) _param_scen,
++		(ParamFloat<px4::params::BLF_DIST_SCALE>) _param_dist_scale,
++		(ParamFloat<px4::params::BLF_S1_T>) _param_s1_t,
++		(ParamFloat<px4::params::BLF_S1_BRK>) _param_s1_brk,
++		(ParamFloat<px4::params::BLF_S1_ZOFF>) _param_s1_zoff,
++		(ParamFloat<px4::params::BLF_TKO_ALT>) _param_tko_alt,
++		(ParamFloat<px4::params::BLF_TKO_T>) _param_tko_t,
++		(ParamFloat<px4::params::BLF_LND_VEL>) _param_lnd_vel,
++		(ParamInt<px4::params::BLF_STEP_AX>) _param_step_ax,
++		(ParamFloat<px4::params::BLF_STEP_AMP>) _param_step_amp,
++		(ParamFloat<px4::params::BLF_STEP_T>) _param_step_t,
++		(ParamInt<px4::params::BLF_WIND_EN>) _param_wind_en,
++		(ParamFloat<px4::params::BLF_WIND_SPD>) _param_wind_spd,
++		(ParamFloat<px4::params::BLF_WIND_DIR>) _param_wind_dir,
++		(ParamInt<px4::params::BLF_WIND_GUST>) _param_wind_gust,
++		(ParamFloat<px4::params::BLF_WIND_TC>) _param_wind_tc,
++		(ParamFloat<px4::params::BLF_WIND_GAMP>) _param_wind_gamp
++	)
++};
+diff --git a/src/modules/blf_control/BlfCore.cpp b/src/modules/blf_control/BlfCore.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..e09766a6afebce3db059aea7ea8c00a30653ec9b
+--- /dev/null
++++ b/src/modules/blf_control/BlfCore.cpp
+@@ -0,0 +1,815 @@
++/****************************************************************************
++ *
++ *   Copyright (c) 2026 PX4 Development Team. All rights reserved.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ *
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in
++ *    the documentation and/or other materials provided with the
++ *    distribution.
++ * 3. Neither the name PX4 nor the names of its contributors may be
++ *    used to endorse or promote products derived from this software
++ *    without specific prior written permission.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
++ * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
++ * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
++ * FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
++ * COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
++ * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
++ * BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS
++ * OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED
++ * AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
++ * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
++ * ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
++ * POSSIBILITY OF SUCH DAMAGE.
++ *
++ ****************************************************************************/
++
++#include "BlfCore.hpp"
++
++namespace blf
++{
++
++static constexpr double kPi = 3.14159265358979323846;
++
++Dcm rotZYX(const Vec3 &th)
++{
++	const double c1 = cos(th(0)), s1 = sin(th(0));
++	const double c2 = cos(th(1)), s2 = sin(th(1));
++	const double c3 = cos(th(2)), s3 = sin(th(2));
++	Dcm R;
++	R(0, 0) = c2 * c3; R(0, 1) = s1 * s2 * c3 - c1 * s3; R(0, 2) = c1 * s2 * c3 + s1 * s3;
++	R(1, 0) = c2 * s3; R(1, 1) = s1 * s2 * s3 + c1 * c3; R(1, 2) = c1 * s2 * s3 - s1 * c3;
++	R(2, 0) = -s2;     R(2, 1) = s1 * c2;                R(2, 2) = c1 * c2;
++	return R;
++}
++
++Vec3 eulerRates(const Vec3 &th, const Vec3 &omega)
++{
++	const double c1 = cos(th(0)), s1 = sin(th(0));
++	const double c2 = cos(th(1)), t2 = tan(th(1));
++	const double qr = omega(1) * s1 + omega(2) * c1;
++	return Vec3(omega(0) + qr * t2, omega(1) * c1 - omega(2) * s1, qr / c2);
++}
++
++Vec3 bodyRates(const Vec3 &th, const Vec3 &U)
++{
++	const double c1 = cos(th(0)), s1 = sin(th(0));
++	const double c2 = cos(th(1)), s2 = sin(th(1));
++	return Vec3(U(0) - s2 * U(2), c1 * U(1) + s1 * c2 * U(2), -s1 * U(1) + c1 * c2 * U(2));
++}
++
++Vec3 wdotTimesU(const Vec3 &th, const Vec3 &U)
++{
++	// W = [[1, 0, -s2], [0, c1, s1 c2], [0, -s1, c1 c2]]; dW/dt from dphi = U(0), dtheta = U(1)
++	const double c1 = cos(th(0)), s1 = sin(th(0));
++	const double c2 = cos(th(1)), s2 = sin(th(1));
++	const double dph = U(0), dth = U(1), dps = U(2);
++	return Vec3(-c2 * dth * dps,
++		    -s1 * dph * dth + (c1 * c2 * dph - s1 * s2 * dth) * dps,
++		    -c1 * dph * dth + (-s1 * c2 * dph - c1 * s2 * dth) * dps);
++}
++
++Vec3 torqueFromEulerAccel(const Vec3 &nu, const Vec3 &th, const Vec3 &U, const Vec3 &J)
++{
++	const Vec3 om = bodyRates(th, U);
++	const Vec3 omdot = bodyRates(th, nu) + wdotTimesU(th, U);
++	return J.emult(omdot) + om.cross(J.emult(om));
++}
++
++Vec3 eulerAccelFromTorque(const Vec3 &tau, const Vec3 &th, const Vec3 &U, const Vec3 &J)
++{
++	const Vec3 om = bodyRates(th, U);
++	const Vec3 omdot = (tau - om.cross(J.emult(om))).edivide(J);
++	return eulerRates(th, omdot - wdotTimesU(th, U));
++}
++
++double wrapPi(double a)
++{
++	a = fmod(a + kPi, 2.0 * kPi);
++
++	if (a <= 0.0) {
++		a += 2.0 * kPi;
++	}
++
++	return a - kPi;
++}
++
++// ------------------------------------------------------------------------------------------------- Ehgo
++
++bool Ehgo::configure(const Vec3 &a, double eps)
++{
++	// roots of s^3 + a1 s^2 + a2 s + a3 (the error poles are these divided by eps)
++	const double a1 = a(0), a2 = a(1), a3 = a(2);
++
++	if (!(a1 > 0.0 && a2 > 0.0 && a3 > 0.0 && a1 * a2 > a3 && eps > 0.0)) {
++		return false;
++	}
++
++	// real root in (-M, 0): p(0) = a3 > 0, p(-M) < 0
++	auto p = [&](double s) { return ((s + a1) * s + a2) * s + a3; };
++	double lo = -(1.0 + fmax(a1, fmax(a2, a3)));
++	double hi = 0.0;
++
++	for (int i = 0; i < 200; i++) {
++		const double mid = 0.5 * (lo + hi);
++
++		if (p(mid) > 0.0) {
++			hi = mid;
++
++		} else {
++			lo = mid;
++		}
++	}
++
++	_r0 = 0.5 * (lo + hi);
++
++	// deflate: s^2 + b s + c
++	const double b = a1 + _r0;
++	const double c = a2 + _r0 * b;
++	const double disc = b * b - 4.0 * c;
++
++	if (disc >= 0.0) {
++		_complex = false;
++		_r1 = 0.5 * (-b + sqrt(disc));
++		_r2 = 0.5 * (-b - sqrt(disc));
++
++	} else {
++		_complex = true;
++		_re = -0.5 * b;
++		_im = 0.5 * sqrt(-disc);
++	}
++
++	_eps = eps;
++	_T = -1.0;
++	return true;
++}
++
++void Ehgo::gainFor(double T, double L[3])
++{
++	// desired characteristic polynomial z^3 + c2 z^2 + c1 z + c0 with z_i = exp(lambda_i T)
++	const double z0 = exp(_r0 * T / _eps);
++	double c2, c1, c0;
++
++	if (_complex) {
++		const double q1 = -2.0 * exp(_re * T / _eps) * cos(_im * T / _eps);
++		const double q0 = exp(2.0 * _re * T / _eps);
++		c2 = q1 - z0;
++		c1 = q0 - z0 * q1;
++		c0 = -z0 * q0;
++
++	} else {
++		const double z1 = exp(_r1 * T / _eps);
++		const double z2 = exp(_r2 * T / _eps);
++		c2 = -(z0 + z1 + z2);
++		c1 = z0 * z1 + z0 * z2 + z1 * z2;
++		c0 = -z0 * z1 * z2;
++	}
++
++	// Ackermann for the pair (Phi, C Phi): L = p(Phi) O^-1 e3, O = [C Phi; C Phi^2; C Phi^3],
++	// O^-1 e3 = (1, -3/(2T), 1/T^2), p(Phi) = [[s0, s1 T, s2 T^2/2], [0, s0, s1 T], [0, 0, s0]]
++	const double s0 = 1.0 + c2 + c1 + c0;
++	const double s1 = 3.0 + 2.0 * c2 + c1;
++	const double s2 = 9.0 + 4.0 * c2 + c1;
++	L[0] = s0 - 1.5 * s1 + 0.5 * s2;
++	L[1] = (s1 - 1.5 * s0) / T;
++	L[2] = s0 / (T * T);
++}
++
++void Ehgo::computeGain(double T)
++{
++	gainFor(T, _L);
++	_T = T;
++}
++
++void Ehgo::update(const Vec3 &y_meas, const Vec3 &w, double T)
++{
++	if (!(T > 0.0)) {
++		return;
++	}
++
++	if (fabs(T - _T) > 1e-9) {
++		computeGain(T);
++	}
++
++	for (int i = 0; i < 3; i++) {
++		const double acc = _d(i) + w(i);
++		const double y_m = _y(i) + T * _ydot(i) + 0.5 * T * T * acc;
++		const double ydot_m = _ydot(i) + T * acc;
++		const double e = y_meas(i) - y_m;
++		_y(i) = y_m + _L[0] * e;
++		_ydot(i) = ydot_m + _L[1] * e;
++		_d(i) = _d(i) + _L[2] * e;
++	}
++}
++
++// ------------------------------------------------------------------------------------------------- CommandFilter
++
++double CommandFilter::ddx1(int i, double u, double x, double dx) const
++{
++	const double wf = _wf(i);
++
++	if (!limited()) {
++		return wf * wf * (u - x) - 2.0 * wf * dx;
++	}
++
++	double vc = 0.5 * wf * (u - x);
++
++	if (_vmax > 0.0) {
++		vc = fmax(-_vmax, fmin(_vmax, vc));
++	}
++
++	double a = 2.0 * wf * (vc - dx);
++
++	if (_amax(i) > 0.0) {
++		a = fmax(-_amax(i), fmin(_amax(i), a));
++	}
++
++	return a;
++}
++
++Vec3 CommandFilter::ddx(const Vec3 &u) const
++{
++	return Vec3(ddx1(0, u(0), _x(0), _dx(0)), ddx1(1, u(1), _x(1), _dx(1)), ddx1(2, u(2), _x(2), _dx(2)));
++}
++
++void CommandFilter::update(const Vec3 &u, double T)
++{
++	for (int i = 0; i < 3; i++) {
++		const double wf = _wf(i);
++
++		if (!limited()) {
++			// x'' = wf^2 (u - x) - 2 wf x': e^{AT} = e^{-wT} [[1 + wT, T], [-w^2 T, 1 - wT]],
++			// B_d = [1 - e^{-wT}(1 + wT), w^2 T e^{-wT}]
++			const double e = exp(-wf * T);
++			const double a11 = e * (1.0 + wf * T), a12 = e * T;
++			const double a21 = -e * wf * wf * T, a22 = e * (1.0 - wf * T);
++			const double b1 = 1.0 - e * (1.0 + wf * T), b2 = wf * wf * T * e;
++			const double x = _x(i), dx = _dx(i);
++			_x(i) = a11 * x + a12 * dx + b1 * u(i);
++			_dx(i) = a21 * x + a22 * dx + b2 * u(i);
++
++		} else {
++			static constexpr int kSub = 4;
++			const double h = T / kSub;
++
++			for (int k = 0; k < kSub; k++) {
++				_dx(i) += h * ddx1(i, u(i), _x(i), _dx(i));
++				_x(i) += h * _dx(i);
++			}
++		}
++	}
++}
++
++// ------------------------------------------------------------------------------------------------- Controller
++
++bool Controller::setParams(const Params &p)
++{
++	for (int i = 0; i < 3; i++) {
++		if (!(p.lp(i) > 0.0 && p.mv(i) > 0.0 && p.lT(i) > 0.0 && p.J(i) > 0.0)) {
++			return false;
++		}
++	}
++
++	if (!(p.m > 0.0 && p.wf > 0.0 && p.T_max > 0.0 && p.tau_mot >= 0.0)) {
++		return false;
++	}
++
++	Ehgo pos = _pos, att = _att;
++
++	if (!pos.configure(p.abar, p.eps_a) || !att.configure(p.bbar, p.eps_b)) {
++		return false;
++	}
++
++	if (!(p.wf_yaw > 0.0 && p.flt_vmax >= 0.0)) {
++		return false;
++	}
++
++	if (!(p.safe_rho > 0.0 && p.safe_rho < 1.0)) {
++		return false;
++	}
++
++	if (p.xi_barrier && !(p.b(0) > 0.0 && p.b(1) > 0.0 && p.b(2) > 0.0 && p.gam(0) > 0.0 && p.gam(1) > 0.0 && p.gam(2) > 0.0
++			       && p.sigb(0) >= 0.0 && p.sigb(1) >= 0.0 && p.sigb(2) >= 0.0)) {
++		return false;
++	}
++
++	// keep the observer and filter states, change only the gains
++	_pos.configure(p.abar, p.eps_a);
++	_att.configure(p.bbar, p.eps_b);
++	_filt.configure(Vec3(p.wf, p.wf, p.wf_yaw), p.flt_vmax, p.flt_amax);
++	_p = p;
++	return true;
++}
++
++void Controller::reset(double t, const Vec3 &p, const Vec3 &Theta, double T0)
++{
++	_pos.reset(p, Vec3{}, Vec3{});
++	_att.reset(Theta, Vec3{}, Vec3{});
++	_filt.reset(Theta);
++	_T_m = T0;
++	_tau_m.zero();
++	_T_cmd = T0;
++	_tau_cmd.zero();
++	_w_head = 0;
++	_w_count = 0;
++	_t_now = t;
++	_t_pos = t;
++	_t_prev = t;
++	_psi_prev = Theta(2);
++	_psi_alloc = Theta(2);
++	_Th_prev = Theta;
++	_p_held = p;
++	_wacc.zero();
++	_tsince = 0.0;
++	_p_pred = p;
++	_v_pred_prev.zero();
++	_t_pred = t;
++	_engaged = true;
++}
++
++void Controller::pushW(double t0, const Vec3 &w)
++{
++	_w_head = (_w_head + 1) % kWBuf;
++	_wbuf[_w_head] = WSeg{t0, w};
++
++	if (_w_count < kWBuf) {
++		_w_count++;
++	}
++}
++
++Vec3 Controller::integrateW(double ta, double tb) const
++{
++	Vec3 s{};
++
++	if (!(tb > ta) || _w_count == 0) {
++		return s;
++	}
++
++	double seg_end = _t_now;
++
++	for (int k = 0; k < _w_count; k++) {
++		const WSeg &sg = _wbuf[(_w_head - k + kWBuf) % kWBuf];
++		const double a = fmax(sg.t0, ta);
++		const double b = fmin(seg_end, tb);
++
++		if (b > a) {
++			s += sg.w * (b - a);
++		}
++
++		if (sg.t0 <= ta) {
++			return s;
++		}
++
++		seg_end = sg.t0;
++	}
++
++	// interval older than the history: extend the oldest segment backwards
++	const WSeg &oldest = _wbuf[(_w_head - _w_count + 1 + kWBuf) % kWBuf];
++	const double b = fmin(seg_end, tb);
++
++	if (b > ta) {
++		s += oldest.w * (b - ta);
++	}
++
++	return s;
++}
++
++static inline double clampSym(double x, double lim, bool &clamped)
++{
++	clamped = false;
++
++	if (x > lim) {
++		clamped = true;
++		return lim;
++	}
++
++	if (x < -lim) {
++		clamped = true;
++		return -lim;
++	}
++
++	return x;
++}
++
++double barrierExt(double x, double l, double rho)
++{
++	const double a = rho * l;
++
++	if (fabs(x) <= a) {
++		return x / (l * l - x * x);
++	}
++
++	// tangent at |x| = rho l: value rho / (l (1 - rho^2)), slope (l^2 + a^2) / (l^2 - a^2)^2
++	const double d = l * l - a * a;
++	return copysign(a / d + (l * l + a * a) / (d * d) * (fabs(x) - a), x);
++}
++
++void virtualControlExt(double x, double l, double k, double xa, double &alpha, double &dalpha)
++{
++	if (fabs(x) <= xa) {
++		alpha = -k * (l * l - x * x) * x;
++		dalpha = -k * (l * l - 3.0 * x * x);
++		return;
++	}
++
++	const double xs = copysign(xa, x);
++	dalpha = -k * (l * l - 3.0 * xa * xa);
++	alpha = -k * (l * l - xa * xa) * xs + dalpha * (x - xs);
++}
++
++double xiFactorExt(double x, double b, double rho)
++{
++	const double a = rho * b;
++
++	if (fabs(x) <= a) {
++		return b * b - x * x;
++	}
++
++	const double f0 = b * b - a * a;
++	return f0 * f0 / (f0 + 2.0 * a * (fabs(x) - a));
++}
++
++void Controller::control(const Vec3 &p_meas, const Vec3 &Th, const Vec3 &v_used, const Vec3 &U_used,
++			 const Reference &ref, Output &o)
++{
++	const Params &P = _p;
++	const Vec3 ez(0.0, 0.0, 1.0);
++	uint32_t flags = 0;
++	bool c = false;
++
++	// ---------------------------------------------------------------- position (BLF on lp, mv)
++	const Vec3 e_p = p_meas - ref.p;
++	const Vec3 e_v = v_used - ref.v;
++	const Vec3 Dv = (P.comp && P.comp_pos) ? _pos.d() : Vec3{};
++	Vec3 eps, alpha, alpha_dot, xi, u;
++
++	for (int i = 0; i < 3; i++) {
++		double bp, bv;   // barrier terms eps / (lp^2 - eps^2), e_v / (mv^2 - e_v^2)
++
++		if (P.safe_ext) {
++			// safe extension: no clamping; C1 linear continuation of the barrier terms beyond safe_rho of the bounds
++			// and of alpha beyond min(safe_rho, 1/sqrt(3)) lp, alpha_dot = (d alpha / d e_p) e_v (flags: as the paper
++			// law, |e| >= clamp_ratio of the bound)
++			eps(i) = e_p(i);
++			flags |= (fabs(e_p(i)) >= P.clamp_ratio * P.lp(i)) ? (SAT_EPS_X << i) : 0u;
++			flags |= (fabs(e_v(i)) >= P.clamp_ratio * P.mv(i)) ? (SAT_EV_X << i) : 0u;
++			double dalpha;
++			virtualControlExt(e_p(i), P.lp(i), P.k(i), fmin(P.safe_rho, 1.0 / sqrt(3.0)) * P.lp(i), alpha(i), dalpha);
++			xi(i) = e_v(i) - alpha(i);
++			alpha_dot(i) = dalpha * e_v(i);
++			bp = barrierExt(e_p(i), P.lp(i), P.safe_rho);
++			bv = barrierExt(e_v(i), P.mv(i), P.safe_rho);
++
++		} else {
++			eps(i) = clampSym(e_p(i), P.clamp_ratio * P.lp(i), c);
++			flags |= c ? (SAT_EPS_X << i) : 0u;
++			const double lp2 = P.lp(i) * P.lp(i);
++			const double mv2 = P.mv(i) * P.mv(i);
++			alpha(i) = -P.k(i) * (lp2 - eps(i) * eps(i)) * eps(i);
++			xi(i) = e_v(i) - alpha(i);
++			alpha_dot(i) = -P.k(i) * (lp2 - 3.0 * eps(i) * eps(i)) * e_v(i);
++			const double evc = clampSym(e_v(i), P.clamp_ratio * P.mv(i), c);
++			flags |= c ? (SAT_EV_X << i) : 0u;
++			bp = eps(i) / (lp2 - eps(i) * eps(i));
++			bv = evc / (mv2 - evc * evc);
++		}
++
++		const double Dvc = clampSym(Dv(i), P.D_sat, c);
++		flags |= c ? (SAT_DV_X << i) : 0u;
++
++		if (P.xi_barrier) {
++			// barrier on xi (bound b): V2 = sum gam/2 log(lp^2 / (lp^2 - eps^2)) + 1/2 sum log(b^2 / (b^2 - xi^2)) with
++			// the position term weighted by gam and the damping -xi rho, rho = sigma + sigb xi^2 / (b^2 - xi^2)
++			// (sigb = 0: linear; sigb = sigma: sigma b^2 xi / (b^2 - xi^2)) gives
++			// dV2/dt = -sum gam k eps^2 - sum rho xi^2 / (b^2 - xi^2)
++			// (+ sum xi delta / (b^2 - xi^2) with delta = Dv - Dv_hat); the factor b^2 - xi^2 and the damping term
++			// with the safe extension (or xi clamped to clamp_ratio b), flags SAT_EV_* on |xi| >= clamp_ratio b
++			const double b2 = P.b(i) * P.b(i);
++			double fxi, dxi;
++
++			if (P.safe_ext) {
++				fxi = xiFactorExt(xi(i), P.b(i), P.safe_rho);
++				// xi^3 / (b^2 - xi^2) = b^2 xi / (b^2 - xi^2) - xi, with the C1 extension of the barrier term
++				dxi = P.sigma(i) * xi(i) + P.sigb(i) * (b2 * barrierExt(xi(i), P.b(i), P.safe_rho) - xi(i));
++
++			} else {
++				const double xic = clampSym(xi(i), P.clamp_ratio * P.b(i), c);
++				fxi = b2 - xic * xic;
++				dxi = P.sigma(i) * xi(i) + P.sigb(i) * xic * xic * xic / (b2 - xic * xic);
++			}
++
++			flags &= ~(SAT_EV_X << i);
++			flags |= (fabs(xi(i)) >= P.clamp_ratio * P.b(i)) ? (SAT_EV_X << i) : 0u;
++			u(i) = -Dvc - P.g * ez(i) + ref.a(i) + alpha_dot(i) - dxi - P.gam(i) * fxi * bp;
++
++		} else {
++			u(i) = -Dvc - P.g * ez(i) + ref.a(i) + alpha_dot(i) - P.sigma(i) * xi(i) - bp - bv + 0.5 * alpha(i);
++		}
++	}
++
++	// ---------------------------------------------------------------- saturations of u (paper Sec. IV-D)
++	if (u(2) > P.u3_max) {
++		u(2) = P.u3_max;
++		flags |= SAT_U3;
++	}
++
++	const double h = sqrt(u(0) * u(0) + u(1) * u(1));
++	const double h_max = tan(P.tilt_max) * (-u(2));
++
++	if (h > h_max) {
++		u(0) *= h_max / h;
++		u(1) *= h_max / h;
++		flags |= SAT_TILT;
++	}
++
++	double nu = u.norm();
++
++	if (P.m * nu > P.T_max) {
++		const double a_max = P.T_max / P.m;
++
++		if (P.sat_vprio && -u(2) < a_max) {
++			// keep u_3, reduce the horizontal part to fit |u| = T_max / m
++			const double h_fit = sqrt(a_max * a_max - u(2) * u(2));
++			const double h_now = sqrt(u(0) * u(0) + u(1) * u(1));
++			u(0) *= h_fit / h_now;
++			u(1) *= h_fit / h_now;
++
++		} else {
++			u *= a_max / nu;
++		}
++
++		nu = a_max;
++		flags |= SAT_TMAX;
++	}
++
++	// ---------------------------------------------------------------- allocation (supplementary Sec. II)
++	o.T = P.m * nu;
++	const Vec3 Rd3 = -u / nu;
++	Vec3 Thd;
++
++	if (P.tilt_meas_yaw == 2) {
++		// roll and pitch that point the body z axis exactly along Rd3 at the measured heading psi (optionally
++		// low-passed, tilt_yaw_tc) (ZYX: Rz(-psi) R e3 = (c_phi s_theta, -s_phi, c_phi c_theta))
++		const double cps = cos(_psi_alloc), sps = sin(_psi_alloc);
++		const Vec3 b(cps * Rd3(0) + sps * Rd3(1), -sps * Rd3(0) + cps * Rd3(1), Rd3(2));
++		Thd = Vec3(asin(fmax(-1.0, fmin(1.0, -b(1)))), atan2(b(0), b(2)), P.psi_d);
++
++	} else {
++		// supplementary Sec. II: Rd from Rd3 and the heading vector x_d = (cos psi_d, sin psi_d, 0), or (mode 1)
++		// x_c at the measured heading, so that a heading error does not rotate the horizontal thrust; in
++		// mode 1 the yaw loop tracks psi_d separately
++		const double psi_c = (P.tilt_meas_yaw == 1) ? _psi_alloc : P.psi_d;
++		const Vec3 xd(cos(psi_c), sin(psi_c), 0.0);
++		Vec3 Rd2 = Rd3.cross(xd);
++		const double n2 = Rd2.norm();
++		Rd2 = (n2 > 1e-9) ? Vec3(Rd2 / n2) : Vec3(0.0, 1.0, 0.0);
++		const Vec3 Rd1 = Rd2.cross(Rd3);
++		Thd = Vec3(atan2(Rd2(2), Rd3(2)), asin(fmax(-1.0, fmin(1.0, -Rd1(2)))), atan2(Rd1(1), Rd1(0)));
++
++		if (P.tilt_meas_yaw == 1) {
++			// yaw of the construction at psi_d (the paper's yaw setpoint), roll/pitch at the measured heading
++			const Vec3 xd0(cos(P.psi_d), sin(P.psi_d), 0.0);
++			Vec3 R2 = Rd3.cross(xd0);
++			const double m2 = R2.norm();
++			R2 = (m2 > 1e-9) ? Vec3(R2 / m2) : Vec3(0.0, 1.0, 0.0);
++			const Vec3 R1 = R2.cross(Rd3);
++			Thd(2) = atan2(R1(1), R1(0));
++		}
++	}
++
++	// psi_d continuous with the (unwrapped) filter state
++	Thd(2) = _filt.x()(2) + wrapPi(Thd(2) - _filt.x()(2));
++
++	// ---------------------------------------------------------------- command filter outputs
++	const Vec3 Thf = _filt.x();
++	const Vec3 dThf = _filt.dx();
++	const Vec3 ddThf = _filt.ddx(Thd);
++
++	// ---------------------------------------------------------------- attitude (BLF on lT)
++	Vec3 eta_raw = Th - Thf;
++	eta_raw(2) = wrapPi(eta_raw(2));
++	const Vec3 DU(P.comp && P.comp_att[0] ? _att.d()(0) : 0.0, P.comp && P.comp_att[1] ? _att.d()(1) : 0.0,
++		      P.comp && P.comp_att[2] ? _att.d()(2) : 0.0);
++	// f(Upsilon) of the paper model; with the exact map the gyroscopic terms are cancelled by the map itself
++	const Vec3 fU = (P.exact_map && !P.exmap_f) ? Vec3{} : fUpsilon(U_used, P.J);
++	Vec3 eta, beta, beta_dot, e_U, zeta, Jt;
++
++	for (int i = 0; i < 3; i++) {
++		eta(i) = clampSym(eta_raw(i), P.clamp_ratio * P.lT(i), c);
++		flags |= c ? (SAT_ETA_R << i) : 0u;
++		const double lT2 = P.lT(i) * P.lT(i);
++		beta(i) = -P.kap(i) * (lT2 - eta(i) * eta(i)) * eta(i);
++		e_U(i) = U_used(i) - dThf(i);
++		zeta(i) = e_U(i) - beta(i);
++		beta_dot(i) = -P.kap(i) * (lT2 - 3.0 * eta(i) * eta(i)) * e_U(i);
++		const double DUc = clampSym(DU(i), P.D_sat, c);
++		flags |= c ? (SAT_DU_R << i) : 0u;
++		Jt(i) = -DUc - fU(i) + ddThf(i) + beta_dot(i) - P.mu(i) * zeta(i) - eta(i) / (lT2 - eta(i) * eta(i));
++	}
++
++	// Jt = nu: desired Euler-angle acceleration of the paper's law; torque through tau = J nu (paper) or the
++	// exact rigid-body map (BLF_EXACT_MAP)
++	o.tau = P.exact_map ? torqueFromEulerAccel(Jt, Th, U_used, P.J) : Vec3(P.J.emult(Jt));
++
++	// ---------------------------------------------------------------- outputs
++	o.Theta = Th;
++	o.e_p = e_p;
++	o.e_v_hat = e_v;
++	o.alpha = alpha;
++	o.alpha_dot = alpha_dot;
++	o.xi_hat = xi;
++	o.u = u;
++	o.Theta_d = Thd;
++	o.Theta_f = Thf;
++	o.dTheta_f = dThf;
++	o.ddTheta_f = ddThf;
++	o.eta = eta_raw;
++	o.beta = beta;
++	o.beta_dot = beta_dot;
++	o.e_U_hat = e_U;
++	o.zeta_hat = zeta;
++	o.Jinv_tau = Jt;
++	o.v_used = v_used;
++	o.Upsilon_used = U_used;
++	o.sat_flags = flags;
++}
++
++Output Controller::step(const Measurements &meas, const Reference &ref)
++{
++	Output o{};
++
++	if (!_engaged) {
++		return o;
++	}
++
++	const double t = meas.t;
++	const double dt = t - _t_prev;
++	const Vec3 ez(0.0, 0.0, 1.0);
++
++	// psi continuous (measurement)
++	Vec3 Th = meas.Theta;
++	Th(2) = _psi_prev + wrapPi(Th(2) - _psi_prev);
++
++	// heading for the roll/pitch setpoints (tilt_meas_yaw): measured, optionally low-passed
++	if (_p.tilt_yaw_tc > 0.0 && dt > 0.0) {
++		_psi_alloc = Th(2) + (_psi_alloc - Th(2)) * exp(-dt / _p.tilt_yaw_tc);
++
++	} else {
++		_psi_alloc = Th(2);
++	}
++
++	if (!_legacy) {
++		if (dt > 0.0) {
++			// inputs applied over [t_prev, t): the setpoint of the previous step (after the allocator if
++			// known) through the first-order motor model; exact average over the interval
++			const double T_in = meas.applied_valid ? meas.T_applied : _T_cmd;
++			const Vec3 tau_in = meas.applied_valid ? meas.tau_applied : _tau_cmd;
++			// per channel: T, tau_x, tau_y with tau_mot; tau_z with tau_mot_yaw
++			auto lag = [dt](double tc, double in, double &state) {
++				if (!(tc > 0.0)) {
++					state = in;
++					return in;
++				}
++
++				const double a = exp(-dt / tc);
++				const double avg = in + (state - in) * tc * (1.0 - a) / dt;
++				state = in + (state - in) * a;
++				return avg;
++			};
++			const double tc_yaw = (_p.tau_mot_yaw >= 0.0) ? _p.tau_mot_yaw : _p.tau_mot;
++			const double T_avg = lag(_p.tau_mot, T_in, _T_m);
++			const Vec3 tau_avg(lag(_p.tau_mot, tau_in(0), _tau_m(0)), lag(_p.tau_mot, tau_in(1), _tau_m(1)),
++					   lag(tc_yaw, tau_in(2), _tau_m(2)));
++
++			// attitude EHGO input: paper model f(U) + J^-1 tau, or the exact map (same model as the law), so
++			// that DU_hat estimates only the external disturbance
++			const Vec3 wa = _p.exact_map ? eulerAccelFromTorque(tau_avg, _Th_prev, _att.ydot(), _p.J)
++					: Vec3(fUpsilon(_att.ydot(), _p.J) + tau_avg.edivide(_p.J));
++			const Vec3 wv = ez * _p.g - rotZYX(_Th_prev) * ez * (T_avg / _p.m);
++			pushW(_t_prev, wv);
++			_t_now = t;
++
++			// attitude EHGO: predict over [t_prev, t), correct with Theta(t)
++			_att.update(Th, wa, dt);
++		}
++
++		// position EHGO: only when a new sample arrives, T = time since the previous sample,
++		// w averaged over that interval
++		if (meas.new_position) {
++			_p_held = meas.p;
++
++			if (meas.t_position > _t_pos) {
++				const double T = meas.t_position - _t_pos;
++				const Vec3 wav = integrateW(_t_pos, meas.t_position) / T;
++				_pos.update(meas.p, wav, T);
++				_t_pos = meas.t_position;
++				o.T_pos_update = T;
++			}
++		}
++
++		if (_hold_d) {
++			_pos.setD(Vec3{});
++			_att.setD(Vec3{});
++		}
++
++		// between samples: v_hat + int (w + Dv_hat) dt since the last sample
++		const Vec3 v_pred = _pos.ydot() + integrateW(_t_pos, t) + _pos.d() * (t - _t_pos);
++		const Vec3 v_used = _p.of ? v_pred : meas.v;
++		const Vec3 U_used = _p.of ? _att.ydot() : meas.Upsilon;
++
++		// position used by the law: last sample, optionally propagated with the velocity used by the law
++		// (trapezoidal integration, restarted at every sample)
++		if (o.T_pos_update > 0.0) {
++			_p_pred = _p_held;
++			_t_pred = _t_pos;
++			_v_pred_prev = _p.of ? _pos.ydot() : meas.v;
++		}
++
++		if (t > _t_pred) {
++			_p_pred += (_v_pred_prev + v_used) * (0.5 * (t - _t_pred));
++			_t_pred = t;
++		}
++
++		_v_pred_prev = v_used;
++		const Vec3 p_used = _p.p_pred ? _p_pred : _p_held;
++
++		o.p_hat = _pos.y();
++		o.v_hat = _pos.ydot();
++		o.Dv_hat = _pos.d();
++		o.Theta_hat = _att.y();
++		o.Upsilon_hat = _att.ydot();
++		o.DU_hat = _att.d();
++		o.T_model = _T_m;
++		o.tau_model = _tau_m;
++
++		control(p_used, Th, v_used, U_used, ref, o);
++
++		_filt.update(o.Theta_d, dt > 0.0 ? dt : _Ts);
++		_T_cmd = o.T;
++		_tau_cmd = o.tau;
++
++	} else {
++		// sdsim.py ordering: law with the estimates of the previous step, then motor model with the
++		// current command, then the EHGO updates (position: held sample, at the end of its interval)
++		if (meas.new_position) {
++			_p_held = meas.p;
++		}
++
++		const Vec3 v_pred = (_tsince > 0.0) ? Vec3(_pos.ydot() + _wacc + _pos.d() * _tsince) : _pos.ydot();
++		const Vec3 v_used = _p.of ? v_pred : meas.v;
++		const Vec3 U_used = _p.of ? _att.ydot() : meas.Upsilon;
++
++		o.p_hat = _pos.y();
++		o.v_hat = _pos.ydot();
++		o.Dv_hat = _pos.d();
++		o.Theta_hat = _att.y();
++		o.Upsilon_hat = _att.ydot();
++		o.DU_hat = _att.d();
++
++		control(_p_held, Th, v_used, U_used, ref, o);
++
++		const double a = (_p.tau_mot > 0.0) ? exp(-_Ts / _p.tau_mot) : 0.0;
++		_T_m = a * _T_m + (1.0 - a) * o.T;
++		_tau_m = _tau_m * a + o.tau * (1.0 - a);
++		o.T_model = _T_m;
++		o.tau_model = _tau_m;
++
++		const Vec3 wv = ez * _p.g - rotZYX(Th) * ez * (_T_m / _p.m);
++		const Vec3 wa = fUpsilon(_att.ydot(), _p.J) + _tau_m.edivide(_p.J);
++		_wacc += wv * _Ts;
++		_tsince += _Ts;
++
++		if (meas.legacy_position_update) {
++			const Vec3 wav = _wacc / _tsince;
++			_pos.update(_p_held, wav, _Tsp);
++			_wacc.zero();
++			_tsince = 0.0;
++			o.T_pos_update = _Tsp;
++		}
++
++		_att.update(Th, wa, _Ts);
++
++		if (_hold_d) {
++			_pos.setD(Vec3{});
++			_att.setD(Vec3{});
++		}
++
++		_filt.update(o.Theta_d, _Ts);
++		_T_cmd = o.T;
++		_tau_cmd = o.tau;
++	}
++
++	_t_prev = t;
++	_psi_prev = Th(2);
++	_Th_prev = Th;
++	return o;
++}
++
++} // namespace blf
+diff --git a/src/modules/blf_control/BlfCore.hpp b/src/modules/blf_control/BlfCore.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..b444c17c8a2ddc4d8b365484cbbf86a46465d180
+--- /dev/null
++++ b/src/modules/blf_control/BlfCore.hpp
+@@ -0,0 +1,410 @@
++/****************************************************************************
++ *
++ *   Copyright (c) 2026 PX4 Development Team. All rights reserved.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ *
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in
++ *    the documentation and/or other materials provided with the
++ *    distribution.
++ * 3. Neither the name PX4 nor the names of its contributors may be
++ *    used to endorse or promote products derived from this software
++ *    without specific prior written permission.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
++ * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
++ * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
++ * FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
++ * COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
++ * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
++ * BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS
++ * OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED
++ * AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
++ * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
++ * ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
++ * POSSIBILITY OF SUCH DAMAGE.
++ *
++ ****************************************************************************/
++
++/**
++ * @file BlfCore.hpp
++ *
++ * Algorithm of blf_control, independent of uORB so that the same code runs in
++ * PX4 and in the host simulator (tests against the Python reference):
++ *
++ *  - position law with barrier Lyapunov functions (predefined bounds lp, mv; or lp and the bound b of
++ *    xi = e_v - alpha, Params::xi_barrier), optionally with a safe extension outside the constraint set
++ *    (Params::safe_ext),
++ *  - allocation T = m |u|, R_d(u, x_d) and Theta_d (ZYX),
++ *  - second-order command filter for Theta_d and its derivatives,
++ *  - attitude law with barrier Lyapunov functions (bound lT),
++ *  - discrete predictor-corrector extended high-gain observers (EHGO) for
++ *    position (p -> v, Dv) and attitude (Theta -> Upsilon, DU),
++ *  - first-order motor model of the applied thrust/torque seen by the observers.
++ *
++ * Conventions: inertial NED (e_z down), body FRD, Theta = (phi, theta, psi) ZYX,
++ * Upsilon = dTheta/dt (Euler-angle rates), model
++ *   dv/dt = g e_z - (T/m) R(Theta) e_z + Dv,  dUpsilon/dt = f(Upsilon) + J^-1 tau + DU.
++ * All computations in double precision.
++ */
++
++#pragma once
++
++#include <matrix/math.hpp>
++
++#include <cmath>
++#include <cstdint>
++
++namespace blf
++{
++
++using Vec3 = matrix::Vector3d;
++using Dcm = matrix::Dcmd;
++
++/** saturation / safeguard flags (Output::sat_flags) */
++enum SatFlag : uint32_t {
++	SAT_EPS_X      = 1u << 0,  ///< |e_p| >= 0.995 lp (paper law: clamped in the barrier terms)
++	SAT_EPS_Y      = 1u << 1,
++	SAT_EPS_Z      = 1u << 2,
++	SAT_EV_X       = 1u << 3,  ///< |e_v_hat| >= 0.995 mv (paper law: clamped); xi_barrier: |xi_hat| >= 0.995 b
++	SAT_EV_Y       = 1u << 4,
++	SAT_EV_Z       = 1u << 5,
++	SAT_ETA_R      = 1u << 6,  ///< e_Theta clamped to 0.995 lT
++	SAT_ETA_P      = 1u << 7,
++	SAT_ETA_Y      = 1u << 8,
++	SAT_DV_X       = 1u << 9,  ///< Dv_hat clipped to +-D_sat
++	SAT_DV_Y       = 1u << 10,
++	SAT_DV_Z       = 1u << 11,
++	SAT_DU_R       = 1u << 12, ///< DU_hat clipped to +-D_sat
++	SAT_DU_P       = 1u << 13,
++	SAT_DU_Y       = 1u << 14,
++	SAT_U3         = 1u << 15, ///< u_3 <= u3_max
++	SAT_TILT       = 1u << 16, ///< tilt of u limited
++	SAT_TMAX       = 1u << 17, ///< T = m |u| limited to T_max
++	// set by the PX4 module
++	SAT_THRUST_NORM = 1u << 18, ///< normalized thrust clipped to [0, 1]
++	SAT_TORQUE_R   = 1u << 19, ///< normalized torque clipped to [-1, 1]
++	SAT_TORQUE_P   = 1u << 20,
++	SAT_TORQUE_Y   = 1u << 21,
++	SAT_ALLOC_TAU  = 1u << 22, ///< control allocator could not produce the torque setpoint
++	SAT_ALLOC_THR  = 1u << 23, ///< control allocator could not produce the thrust setpoint
++};
++
++struct Params {
++	// vehicle model used by the controller
++	double m{2.06431};                          ///< mass [kg]
++	Vec3 J{0.02384, 0.02394, 0.04400};          ///< principal inertia [kg m^2]
++	double g{9.80665};                          ///< gravity [m/s^2]
++
++	// predefined bounds (paper)
++	Vec3 lp{0.097, 1.746, 1.746};               ///< position error bound [m]
++	Vec3 mv{0.485, 1.455, 1.164};               ///< velocity error bound [m/s]
++	Vec3 lT{1.4, 1.4, 2.1};                     ///< attitude error bound [rad]
++
++	// gains
++	Vec3 k{540.0, 1.3, 1.05};
++	Vec3 sigma{2.7, 12.0, 7.7};
++	Vec3 kap{0.9, 45.0, 1.1};
++	Vec3 mu{14.5, 7.8, 6.4};
++	double wf{60.0};                            ///< command filter natural frequency (roll, pitch) [rad/s]
++	double wf_yaw{60.0};                        ///< command filter natural frequency (yaw) [rad/s] (spec: = wf)
++	// optional rate/acceleration limits of the command filter (fastsim.py form; 0 = off, spec linear filter):
++	//   v_c = sat(wf/2 (Theta_d - Theta_f), vmax),  ddTheta_f = sat(2 wf (v_c - dTheta_f), amax)
++	double flt_vmax{0.0};                       ///< [rad/s]
++	Vec3 flt_amax{0.0, 0.0, 0.0};               ///< per axis [rad/s^2]
++
++	// observers
++	double eps_a{0.03};                         ///< position EHGO time scale [s]
++	double eps_b{0.008};                        ///< attitude EHGO time scale [s]
++	Vec3 abar{21.0, 146.0, 336.0};
++	Vec3 bbar{12.0, 47.0, 60.0};
++
++	// saturations (protection against observer peaking)
++	double D_sat{60.0};                         ///< |Dv_hat|, |DU_hat| clip
++	double tilt_max{1.2217304763960306};        ///< maximum tilt of u [rad] (70 deg)
++	double u3_max{-1.0};                        ///< u_3 <= u3_max [m/s^2]
++	double T_max{250.0};                        ///< maximum thrust [N]
++	bool sat_vprio{false};                      ///< T <= T_max by reducing the horizontal part of u first (false: scale u)
++	bool p_pred{false};                         ///< between position samples use p_sample + int v_hat dt (false: held sample)
++	double clamp_ratio{0.995};                  ///< errors clamped to this fraction of the bounds in the barrier terms
++	bool safe_ext{false};                       ///< safe extension of the position law outside the set (no clamping):
++	                                            ///< C1 linear continuation of eps/(lp^2 - eps^2) and e_v/(mv^2 - e_v^2)
++	                                            ///< beyond safe_rho of the bounds, and of alpha beyond
++	                                            ///< min(safe_rho, 1/sqrt(3)) lp (where d alpha/d eps = 0: alpha held at
++	                                            ///< its extremum), alpha_dot = (d alpha/d e_p) e_v consistent with it;
++	                                            ///< false: paper law with the errors clamped to clamp_ratio of the bounds
++	double safe_rho{0.9};                       ///< threshold of the safe extension (fraction of the bounds)
++	bool xi_barrier{false};                     ///< position law with the barrier on xi = e_v - alpha (bound b):
++	                                            ///< u = ... - xi (sigma + sigb xi^2 / (b^2 - xi^2)) - gam (b^2 - xi^2) eps / (lp^2 - eps^2), no e_v
++	                                            ///< barrier, no alpha/2 (false: paper law with the e_v barrier on mv)
++	Vec3 b{1.0, 1.0, 1.0};                      ///< bound of xi with xi_barrier [m/s]
++	Vec3 gam{1.0, 1.0, 1.0};                    ///< weight of the position term with xi_barrier:
++	                                            ///< - gam (b^2 - xi^2) eps / (lp^2 - eps^2), V1 = sum gam/2 log(lp^2/(lp^2 - eps^2))
++	Vec3 sigb{0.0, 0.0, 0.0};                   ///< barrier part of the xi damping with xi_barrier (>= 0, 0: linear -sigma xi)
++	bool exmap_f{false};                        ///< exact_map: keep -f(Upsilon) in nu (legacy; the exact map already
++	                                            ///< cancels the gyroscopic terms, false: nu without f)
++
++	// applied-input model seen by the observers
++	double tau_mot{0.025};                      ///< motor time constant [s] (0: paper exact)
++	double tau_mot_yaw{-1.0};                   ///< yaw-torque time constant [s] (< 0: tau_mot)
++
++	bool exact_map{false};                      ///< torque from the desired Euler acceleration nu through the exact
++	                                            ///< rigid-body map, observer with the same model (false: tau = J nu, paper)
++	bool comp{true};                            ///< disturbance compensation (false: Dv_hat = DU_hat = 0 in the laws)
++	bool comp_pos{true};                        ///< with comp: use Dv_hat (diagnostics; spec: all)
++	bool comp_att[3] {true, true, true};        ///< with comp: use DU_hat per axis (diagnostics; spec: all)
++	bool of{true};                              ///< output feedback (false: state feedback with v and Upsilon measured)
++	double psi_d{0.0};                          ///< heading of x_d = (cos psi_d, sin psi_d, 0) [rad] (spec: 0)
++	int tilt_meas_yaw{0};                       ///< roll/pitch setpoints at the MEASURED heading psi, psi_d tracked
++	                                            ///< separately by the yaw loop: 1 supplementary Sec. II construction
++	                                            ///< with x_c = (cos psi, sin psi, 0); 2 exact ZYX inversion
++	                                            ///< R(phi_d, theta_d, psi) e3 = Rd3; 0 construction with x_d (paper)
++	double tilt_yaw_tc{0.0};                    ///< tilt_meas_yaw: time constant of the first-order low-pass of the
++	                                            ///< measured heading used for roll/pitch [s] (0: raw heading)
++};
++
++/** f(Upsilon) of the model (paper eq. (2)), with (p, q, r) = Upsilon */
++inline Vec3 fUpsilon(const Vec3 &U, const Vec3 &J)
++{
++	return Vec3(U(1) * U(2) * (J(1) - J(2)) / J(0),
++		    U(0) * U(2) * (J(2) - J(0)) / J(1),
++		    U(0) * U(1) * (J(0) - J(1)) / J(2));
++}
++
++/** R(Theta), ZYX Euler angles, body -> inertial */
++Dcm rotZYX(const Vec3 &th);
++
++/** Euler-angle rates (ZYX) from body rates: Upsilon = W(Theta)^-1 omega */
++Vec3 eulerRates(const Vec3 &th, const Vec3 &omega);
++
++/** body rates from Euler-angle rates (ZYX): omega = W(Theta) Upsilon */
++Vec3 bodyRates(const Vec3 &th, const Vec3 &U);
++
++/** dW/dt (Theta, Upsilon) Upsilon */
++Vec3 wdotTimesU(const Vec3 &th, const Vec3 &U);
++
++/**
++ * Exact map from a desired Euler-angle acceleration nu to the body torque:
++ * tau = J (W(Theta) nu + dW/dt Upsilon) + omega x J omega,  omega = W(Theta) Upsilon.
++ */
++Vec3 torqueFromEulerAccel(const Vec3 &nu, const Vec3 &th, const Vec3 &U, const Vec3 &J);
++
++/** inverse of torqueFromEulerAccel: Euler-angle acceleration produced by the body torque tau */
++Vec3 eulerAccelFromTorque(const Vec3 &tau, const Vec3 &th, const Vec3 &U, const Vec3 &J);
++
++/** wrap an angle to (-pi, pi] */
++double wrapPi(double a);
++
++/** barrier term x / (l^2 - x^2) for |x| <= rho l, its C1 linear continuation (tangent at rho l) beyond */
++double barrierExt(double x, double l, double rho);
++
++/**
++ * virtual control alpha = -k (l^2 - x^2) x and d alpha/dx for |x| <= xa, C1 linear continuation (tangent at xa)
++ * beyond; for xa <= l/sqrt(3) the slope beyond xa is <= 0 (zero at l/sqrt(3)).
++ */
++void virtualControlExt(double x, double l, double k, double xa, double &alpha, double &dalpha);
++
++/**
++ * barrier factor b^2 - x^2 of the xi law for |x| <= rho b; beyond, the C1 positive continuation
++ * f0^2 / (f0 + 2 rho b (|x| - rho b)), f0 = (1 - rho^2) b^2 (decays to 0, never changes sign)
++ */
++double xiFactorExt(double x, double b, double rho);
++
++/**
++ * Discrete predictor-corrector extended high-gain observer for three decoupled
++ * chains y'' = w + d (d constant in the predictor):
++ *   z- = Phi z + Gam w,  z = z- + L (y - z-[0]),  z = (y_hat, ydot_hat, d_hat),
++ *   Phi = [[1, T, T^2/2], [0, 1, T], [0, 0, 1]],  Gam = [T^2/2, T, 0].
++ * L places the eigenvalues of (I - L C) Phi at exp(lambda_i T), lambda_i the roots
++ * of s^3 + (a1/eps) s^2 + (a2/eps^2) s + a3/eps^3 (Ackermann on (Phi, C Phi),
++ * closed form). L is recomputed whenever T changes.
++ */
++class Ehgo
++{
++public:
++	/** @return false if the polynomial is not Hurwitz */
++	bool configure(const Vec3 &a, double eps);
++	void reset(const Vec3 &y, const Vec3 &ydot, const Vec3 &d) { _y = y; _ydot = ydot; _d = d; }
++	void update(const Vec3 &y_meas, const Vec3 &w, double T);
++	void setD(const Vec3 &d) { _d = d; }
++
++	const Vec3 &y() const { return _y; }
++	const Vec3 &ydot() const { return _ydot; }
++	const Vec3 &d() const { return _d; }
++	double L(int i) const { return _L[i]; }
++	void gainFor(double T, double L[3]);
++
++private:
++	void computeGain(double T);
++
++	// continuous error poles (in units of 1/eps): one real root r0 and either two real roots or a pair
++	double _r0{0.0}, _r1{0.0}, _r2{0.0}, _re{0.0}, _im{0.0};
++	bool _complex{false};
++	double _eps{1.0};
++	double _T{-1.0};
++	double _L[3] {};
++	Vec3 _y{}, _ydot{}, _d{};
++};
++
++/**
++ * Theta_f'' = wf^2 (Theta_d - Theta_f) - 2 wf Theta_f' per axis, exact ZOH discretization.
++ * With rate/acceleration limits (fastsim.py form, reduces to the linear filter when inactive):
++ *   v_c = sat(wf/2 (Theta_d - Theta_f), vmax),  Theta_f'' = sat(2 wf (v_c - Theta_f'), amax),
++ * integrated with 4 semi-implicit Euler sub-steps.
++ */
++class CommandFilter
++{
++public:
++	void reset(const Vec3 &th) { _x = th; _dx.zero(); }
++	void configure(const Vec3 &wf, double vmax, const Vec3 &amax) { _wf = wf; _vmax = vmax; _amax = amax; }
++	Vec3 ddx(const Vec3 &u) const;
++	void update(const Vec3 &u, double T);
++	const Vec3 &x() const { return _x; }
++	const Vec3 &dx() const { return _dx; }
++	bool limited() const { return _vmax > 0.0 || _amax(0) > 0.0 || _amax(1) > 0.0 || _amax(2) > 0.0; }
++
++private:
++	double ddx1(int i, double u, double x, double dx) const;
++
++	Vec3 _wf{60.0, 60.0, 60.0};
++	double _vmax{0.0};
++	Vec3 _amax{};
++	Vec3 _x{}, _dx{};
++};
++
++struct Measurements {
++	double t{0.0};              ///< time of this control sample [s]
++	Vec3 Theta{};               ///< ZYX Euler angles (psi in (-pi, pi], unwrapped internally)
++	bool new_position{false};   ///< a new position sample is available
++	double t_position{0.0};     ///< its sample time [s]
++	Vec3 p{};                   ///< latest position sample (NED) [m]
++	// state feedback (Params::of = false) and logging
++	Vec3 v{};                   ///< velocity [m/s]
++	Vec3 Upsilon{};             ///< Euler-angle rates [rad/s]
++	// thrust/torque actually applied over the previous control interval (after the allocator)
++	bool applied_valid{false};
++	double T_applied{0.0};      ///< [N]
++	Vec3 tau_applied{};         ///< [N m]
++	// sdsim-compatible ordering only (host validation): update the position EHGO at the end of this step
++	bool legacy_position_update{false};
++};
++
++struct Reference {
++	Vec3 p{}, v{}, a{};         ///< p_d, v_d, a_d (NED)
++};
++
++struct Output {
++	double T{0.0};              ///< thrust command [N]
++	Vec3 tau{};                 ///< torque command [N m] (body FRD)
++
++	// signals of the laws
++	Vec3 Theta{};               ///< measured Theta (psi unwrapped)
++	Vec3 e_p{}, e_v_hat{}, alpha{}, alpha_dot{}, xi_hat{}, u{};
++	Vec3 Theta_d{}, Theta_f{}, dTheta_f{}, ddTheta_f{};
++	Vec3 eta{}, beta{}, beta_dot{}, e_U_hat{}, zeta_hat{}, Jinv_tau{};   ///< Jinv_tau = nu (desired Euler acceleration)
++
++	// observers
++	Vec3 p_hat{}, v_hat{}, Dv_hat{};           ///< position EHGO at its last update
++	Vec3 v_used{};                             ///< velocity used by the law (prediction to t or measurement)
++	Vec3 Theta_hat{}, Upsilon_hat{}, DU_hat{}; ///< attitude EHGO
++	Vec3 Upsilon_used{};                       ///< Euler-angle rates used by the law
++	double T_model{0.0};                       ///< thrust seen by the observers (motor model) [N]
++	Vec3 tau_model{};                          ///< torque seen by the observers [N m]
++	double T_pos_update{0.0};                  ///< T of the last position EHGO update [s] (0: no update this step)
++
++	uint32_t sat_flags{0};
++};
++
++class Controller
++{
++public:
++	/** @return false if a parameter is invalid (non-Hurwitz observer polynomial, bounds <= 0, ...) */
++	bool setParams(const Params &p);
++	const Params &params() const { return _p; }
++
++	/**
++	 * Reset at engagement.
++	 * @param t time [s]
++	 * @param p position (initial y_hat of the position EHGO)
++	 * @param Theta attitude (initial y_hat of the attitude EHGO and of the command filter)
++	 * @param T0 thrust currently applied (motor model state) [N]
++	 */
++	void reset(double t, const Vec3 &p, const Vec3 &Theta, double T0);
++
++	/** reset the attitude EHGO output estimate (host validation of the sdsim initial conditions) */
++	void resetAttitudeObserver(const Vec3 &y, const Vec3 &ydot, const Vec3 &d) { _att.reset(y, ydot, d); }
++
++	/** reset the position EHGO (host simulation of the ideal model, observer started at the true velocity) */
++	void resetPositionObserver(const Vec3 &y, const Vec3 &ydot, const Vec3 &d) { _pos.reset(y, ydot, d); }
++
++	/** keep Dv_hat = DU_hat = 0 (vehicle on the ground: contact forces are not disturbances to learn) */
++	void setHoldDisturbances(bool hold) { _hold_d = hold; }
++
++	/** sdsim ordering (update after the law, measurement of the previous step): host validation only */
++	void setLegacyOrdering(bool legacy, double Ts, double Tsp) { _legacy = legacy; _Ts = Ts; _Tsp = Tsp; }
++
++	Output step(const Measurements &meas, const Reference &ref);
++
++	bool engaged() const { return _engaged; }
++	void disengage() { _engaged = false; }
++
++	/** command filter state Theta_f (after the update of the last step) */
++	Vec3 filterState() const { return _filt.x(); }
++
++private:
++	struct WSeg {
++		double t0;
++		Vec3 w;
++	};
++
++	void pushW(double t0, const Vec3 &w);
++	Vec3 integrateW(double ta, double tb) const;
++	void control(const Vec3 &p_meas, const Vec3 &Th, const Vec3 &v_used, const Vec3 &U_used, const Reference &ref,
++		     Output &o);
++
++	Params _p{};
++	Ehgo _pos{};
++	Ehgo _att{};
++	CommandFilter _filt{};
++
++	bool _engaged{false};
++	bool _hold_d{false};
++	bool _legacy{false};
++	double _Ts{0.001}, _Tsp{0.01};
++
++	double _t_prev{0.0};
++	double _psi_prev{0.0};
++	double _psi_alloc{0.0};            ///< heading used by tilt_meas_yaw (low-passed measurement)
++	Vec3 _Th_prev{};
++
++	// motor model (applied inputs seen by the observers)
++	double _T_m{0.0};
++	Vec3 _tau_m{};
++	double _T_cmd{0.0};
++	Vec3 _tau_cmd{};
++
++	// position EHGO input history: w_v on [t0_j, t0_{j+1}), last segment until _t_now
++	static constexpr int kWBuf = 256;
++	WSeg _wbuf[kWBuf] {};
++	int _w_head{0};   ///< index of the newest segment
++	int _w_count{0};
++	double _t_now{0.0};
++	double _t_pos{0.0}; ///< time of the last position EHGO update
++
++	// legacy (sdsim) accumulator
++	Vec3 _wacc{};
++	double _tsince{0.0};
++	Vec3 _p_held{};
++
++	// position prediction between samples (Params::p_pred)
++	Vec3 _p_pred{};
++	Vec3 _v_pred_prev{};
++	double _t_pred{0.0};
++};
++
++} // namespace blf
+diff --git a/src/modules/blf_control/CMakeLists.txt b/src/modules/blf_control/CMakeLists.txt
+new file mode 100644
+index 0000000000000000000000000000000000000000..7968d4692e9ae639983778a90490bec9e7b9807b
+--- /dev/null
++++ b/src/modules/blf_control/CMakeLists.txt
+@@ -0,0 +1,47 @@
++############################################################################
++#
++#   Copyright (c) 2026 PX4 Development Team. All rights reserved.
++#
++# Redistribution and use in source and binary forms, with or without
++# modification, are permitted provided that the following conditions
++# are met:
++#
++# 1. Redistributions of source code must retain the above copyright
++#    notice, this list of conditions and the following disclaimer.
++# 2. Redistributions in binary form must reproduce the above copyright
++#    notice, this list of conditions and the following disclaimer in
++#    the documentation and/or other materials provided with the
++#    distribution.
++# 3. Neither the name PX4 nor the names of its contributors may be
++#    used to endorse or promote products derived from this software
++#    without specific prior written permission.
++#
++# THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
++# "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
++# LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
++# FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
++# COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
++# INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
++# BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS
++# OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED
++# AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
++# LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
++# ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
++# POSSIBILITY OF SUCH DAMAGE.
++#
++############################################################################
++
++px4_add_module(
++	MODULE modules__blf_control
++	MAIN blf_control
++	COMPILE_FLAGS
++		${MAX_CUSTOM_OPT_LEVEL}
++	SRCS
++		BlfControl.cpp
++		BlfControl.hpp
++		BlfCore.cpp
++		BlfCore.hpp
++	DEPENDS
++		mathlib
++		px4_work_queue
++	)
+diff --git a/src/modules/blf_control/Kconfig b/src/modules/blf_control/Kconfig
+new file mode 100644
+index 0000000000000000000000000000000000000000..4f7591542c0cbc85080c58a70c762201841f28b4
+--- /dev/null
++++ b/src/modules/blf_control/Kconfig
+@@ -0,0 +1,5 @@
++menuconfig MODULES_BLF_CONTROL
++	bool "blf_control"
++	default n
++	---help---
++		Enable support for blf_control (BLF + EHGO output-feedback multirotor controller)
+diff --git a/src/modules/blf_control/blf_params.c b/src/modules/blf_control/blf_params.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..67b25fac0a6eaa88b2c83581bd84865c80041cc6
+--- /dev/null
++++ b/src/modules/blf_control/blf_params.c
+@@ -0,0 +1,1010 @@
++/****************************************************************************
++ *
++ *   Copyright (c) 2026 PX4 Development Team. All rights reserved.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ *
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in
++ *    the documentation and/or other materials provided with the
++ *    distribution.
++ * 3. Neither the name PX4 nor the names of its contributors may be
++ *    used to endorse or promote products derived from this software
++ *    without specific prior written permission.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
++ * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
++ * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
++ * FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
++ * COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
++ * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
++ * BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS
++ * OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED
++ * AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
++ * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
++ * ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
++ * POSSIBILITY OF SUCH DAMAGE.
++ *
++ ****************************************************************************/
++
++/**
++ * @file blf_params.c
++ *
++ * Parameters of blf_control (BLF + EHGO output-feedback multirotor controller).
++ * Defaults: gains = seed gains of the spec (Python sampled-data model, paper
++ * vehicle), bounds = paper, saturations = paper Sec. IV-D, spec-exact command
++ * filter and observers; vehicle constants = Gazebo x500 (scripts/normalization.py).
++ * The x500 airframe (4060_gz_x500_blf) sets the retuned values.
++ */
++
++/* ------------------------------------------------------------------ position gains */
++
++/**
++ * Position gain k (x)
++ * @min 0.0
++ * @decimal 3
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_K_X, 540.0f);
++
++/**
++ * Position gain k (y)
++ * @min 0.0
++ * @decimal 3
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_K_Y, 1.3f);
++
++/**
++ * Position gain k (z)
++ * @min 0.0
++ * @decimal 3
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_K_Z, 1.05f);
++
++/**
++ * Velocity gain sigma (x)
++ * @min 0.0
++ * @decimal 3
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_SIG_X, 2.7f);
++
++/**
++ * Velocity gain sigma (y)
++ * @min 0.0
++ * @decimal 3
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_SIG_Y, 12.0f);
++
++/**
++ * Velocity gain sigma (z)
++ * @min 0.0
++ * @decimal 3
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_SIG_Z, 7.7f);
++
++/* ------------------------------------------------------------------ attitude gains */
++
++/**
++ * Attitude gain kappa (roll)
++ * @min 0.0
++ * @decimal 3
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_KAP_R, 0.9f);
++
++/**
++ * Attitude gain kappa (pitch)
++ * @min 0.0
++ * @decimal 3
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_KAP_P, 45.0f);
++
++/**
++ * Attitude gain kappa (yaw)
++ * @min 0.0
++ * @decimal 3
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_KAP_Y, 1.1f);
++
++/**
++ * Attitude-rate gain mu (roll)
++ * @min 0.0
++ * @decimal 3
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_MU_R, 14.5f);
++
++/**
++ * Attitude-rate gain mu (pitch)
++ * @min 0.0
++ * @decimal 3
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_MU_P, 7.8f);
++
++/**
++ * Attitude-rate gain mu (yaw)
++ * @min 0.0
++ * @decimal 3
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_MU_Y, 6.4f);
++
++/* ------------------------------------------------------------------ bounds (paper) */
++
++/**
++ * Position error bound l_p (x)
++ * @unit m
++ * @min 0.001
++ * @decimal 3
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_LP_X, 0.097f);
++
++/**
++ * Position error bound l_p (y)
++ * @unit m
++ * @min 0.001
++ * @decimal 3
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_LP_Y, 1.746f);
++
++/**
++ * Position error bound l_p (z)
++ * @unit m
++ * @min 0.001
++ * @decimal 3
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_LP_Z, 1.746f);
++
++/**
++ * Velocity error bound m_v (x)
++ * @unit m/s
++ * @min 0.001
++ * @decimal 3
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_MV_X, 0.485f);
++
++/**
++ * Velocity error bound m_v (y)
++ * @unit m/s
++ * @min 0.001
++ * @decimal 3
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_MV_Y, 1.455f);
++
++/**
++ * Velocity error bound m_v (z)
++ * @unit m/s
++ * @min 0.001
++ * @decimal 3
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_MV_Z, 1.164f);
++
++/**
++ * Attitude error bound l_Theta (roll)
++ * @unit rad
++ * @min 0.001
++ * @decimal 3
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_LT_R, 1.4f);
++
++/**
++ * Attitude error bound l_Theta (pitch)
++ * @unit rad
++ * @min 0.001
++ * @decimal 3
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_LT_P, 1.4f);
++
++/**
++ * Attitude error bound l_Theta (yaw)
++ * @unit rad
++ * @min 0.001
++ * @decimal 3
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_LT_Y, 2.1f);
++
++/* ------------------------------------------------------------------ command filter */
++
++/**
++ * Command filter natural frequency (roll, pitch)
++ *
++ * Theta_f'' = wf^2 (Theta_d - Theta_f) - 2 wf Theta_f'
++ *
++ * @unit rad/s
++ * @min 0.1
++ * @decimal 2
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_WF, 60.0f);
++
++/**
++ * Command filter natural frequency (yaw)
++ *
++ * 0: same as BLF_WF (spec).
++ *
++ * @unit rad/s
++ * @min 0.0
++ * @decimal 2
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_WF_YAW, 0.0f);
++
++/**
++ * Command filter rate limit
++ *
++ * v_c = sat(wf/2 (Theta_d - Theta_f), BLF_FLT_VMAX) (fastsim.py form). 0: off (linear filter).
++ *
++ * @unit rad/s
++ * @min 0.0
++ * @decimal 2
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_FLT_VMAX, 0.0f);
++
++/**
++ * Command filter angular-acceleration limit (roll, pitch)
++ *
++ * Theta_f'' = sat(2 wf (v_c - Theta_f'), amax). 0: off.
++ *
++ * @unit rad/s^2
++ * @min 0.0
++ * @decimal 1
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_FLT_AMAX_RP, 0.0f);
++
++/**
++ * Command filter angular-acceleration limit (yaw)
++ *
++ * 0: off.
++ *
++ * @unit rad/s^2
++ * @min 0.0
++ * @decimal 2
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_FLT_AMAX_Y, 0.0f);
++
++/* ------------------------------------------------------------------ observers */
++
++/**
++ * Position EHGO time scale eps_a
++ * @unit s
++ * @min 0.0005
++ * @decimal 4
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_EPS_A, 0.03f);
++
++/**
++ * Attitude EHGO time scale eps_b
++ * @unit s
++ * @min 0.0005
++ * @decimal 4
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_EPS_B, 0.008f);
++
++/**
++ * Position EHGO polynomial a1 (s^3 + a1/eps s^2 + a2/eps^2 s + a3/eps^3)
++ * @min 0.0
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_A1, 21.0f);
++
++/**
++ * Position EHGO polynomial a2
++ * @min 0.0
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_A2, 146.0f);
++
++/**
++ * Position EHGO polynomial a3
++ * @min 0.0
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_A3, 336.0f);
++
++/**
++ * Attitude EHGO polynomial b1
++ * @min 0.0
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_B1, 12.0f);
++
++/**
++ * Attitude EHGO polynomial b2
++ * @min 0.0
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_B2, 47.0f);
++
++/**
++ * Attitude EHGO polynomial b3
++ * @min 0.0
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_B3, 60.0f);
++
++/**
++ * Motor time constant of the applied-input model seen by the observers
++ *
++ * First-order lag of the applied thrust and torque. 0: paper exact (no lag).
++ *
++ * @unit s
++ * @min 0.0
++ * @max 0.2
++ * @decimal 4
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_TAU_MOT, 0.025f);
++
++/**
++ * Yaw-torque time constant of the applied-input model
++ *
++ * -1: BLF_TAU_MOT. (In Gazebo the yaw torque responds with ~3.5 ms, roll/pitch/thrust ~20 ms.)
++ *
++ * @unit s
++ * @min -1.0
++ * @max 0.2
++ * @decimal 4
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_TAU_MOT_Y, -1.0f);
++
++/**
++ * Observer input: allocated thrust and torque
++ *
++ * 1: both EHGOs use the thrust and torque actually allocated to the rotors, i.e. the latest
++ * output of the control allocator after its desaturation and clipping (actuator_motors times
++ * the rotor effectiveness of CA_ROTORi), passed through the motor model (BLF_TAU_MOT,
++ * BLF_TAU_MOT_Y); when no new allocator output arrived, the last one (still applied by the
++ * motors) is kept. Allocator saturation is then not learned as a disturbance.
++ * 0: the commanded thrust and torque of the law (spec).
++ *
++ * @boolean
++ * @group BLF Control
++ */
++PARAM_DEFINE_INT32(BLF_OBS_ALLOC, 1);
++
++/**
++ * Exact torque map
++ *
++ * 1: the attitude law gives the desired Euler-angle acceleration nu (= J^-1 tau of the paper) and the torque is
++ * tau = J (W(Theta) nu + dW/dt Upsilon) + omega x J omega, omega = W(Theta) Upsilon; the attitude EHGO uses the
++ * same model, so DU_hat estimates only the external disturbance. 0: tau = J nu, observer with f(Upsilon) (paper).
++ *
++ * @boolean
++ * @group BLF Control
++ */
++PARAM_DEFINE_INT32(BLF_EXACT_MAP, 1);
++
++/**
++ * Keep f(Upsilon) in the attitude law with the exact torque map (legacy)
++ *
++ * With BLF_EXACT_MAP = 1 the map already cancels the gyroscopic terms, so the desired Euler-angle
++ * acceleration nu does not contain -f(Upsilon) (0). 1: nu keeps -f(Upsilon_hat) as in the campaign of
++ * airframe 4061 (uncancelled term).
++ *
++ * @boolean
++ * @group BLF Control
++ */
++PARAM_DEFINE_INT32(BLF_EXMAP_F, 0);
++
++/**
++ * Roll/pitch setpoints at the measured heading
++ *
++ * The desired roll and pitch are computed from the thrust direction Rd3 = -u/|u| at the measured
++ * heading psi and the yaw loop tracks psi_d separately, so that a heading error does not rotate the
++ * horizontal thrust. 1: construction of the supplementary material (Sec. II) with the heading vector
++ * x_c = (cos psi, sin psi, 0) (equal to the paper's allocation when psi = psi_d); 2: exact ZYX inversion
++ * R(phi_d, theta_d, psi) e3 = Rd3 with yaw setpoint psi_d. 0: construction with x_d = (cos psi_d,
++ * sin psi_d, 0) (paper).
++ *
++ * @value 0 paper (x_d)
++ * @value 1 measured heading, construction of the paper
++ * @value 2 measured heading, exact ZYX inversion
++ * @group BLF Control
++ */
++PARAM_DEFINE_INT32(BLF_TILT_MEASYAW, 1);
++
++/**
++ * Heading filter of the roll/pitch setpoints
++ *
++ * With BLF_TILT_MEASYAW = 1: time constant of the first-order low-pass of the measured heading used to
++ * compute the roll/pitch setpoints (0: raw heading).
++ *
++ * @unit s
++ * @min 0.0
++ * @max 2.0
++ * @decimal 3
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_TILT_YAW_TC, 0.0f);
++
++/**
++ * Safe extension of the position law outside the constraint set
++ *
++ * 1: the errors are not clamped; beyond BLF_SAFE_RHO of the bounds lp, mv the barrier terms
++ * eps/(lp^2 - eps^2) and e_v/(mv^2 - e_v^2) are replaced by their C1 linear continuation (tangent at
++ * BLF_SAFE_RHO of the bound), so that the restoring and damping actions keep growing outside the set;
++ * the virtual control alpha = -k (lp^2 - eps^2) eps is continued C1 linearly beyond
++ * min(BLF_SAFE_RHO, 1/sqrt(3)) lp (at lp/sqrt(3) its slope is zero: alpha is held at its extremum and
++ * alpha_dot = 0), with alpha_dot = (d alpha/d e_p) e_v consistent with the continuation, so that alpha_dot
++ * never feeds the velocity back positively. Identical to the paper law while |e_p| <= min(BLF_SAFE_RHO,
++ * 1/sqrt(3)) lp and |e_v| <= BLF_SAFE_RHO mv (the barrier terms: while |e_p| <= BLF_SAFE_RHO lp).
++ * 0: paper law, errors clamped to 0.995 of the bounds in the barrier terms.
++ *
++ * @boolean
++ * @group BLF Control
++ */
++PARAM_DEFINE_INT32(BLF_SAFE_EXT, 1);
++
++/**
++ * Threshold of the safe extension
++ *
++ * Fraction of the bounds lp, mv beyond which the barrier terms are continued linearly (BLF_SAFE_EXT).
++ *
++ * @min 0.5
++ * @max 0.99
++ * @decimal 3
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_SAFE_RHO, 0.9f);
++
++/**
++ * Position law with the barrier on xi
++ *
++ * 1: barrier Lyapunov function on xi = e_v - alpha with bound BLF_B_* instead of the velocity barrier:
++ * u = -Dv_hat - g e_z + dv_d/dt + alpha_dot - xi rho - gamma (b^2 - xi^2) eps / (lp^2 - eps^2),
++ * rho = sigma + sigma^b xi^2 / (b^2 - xi^2), which gives dV/dt = -sum gamma k eps^2 - sum rho xi^2 / (b^2 - xi^2)
++ * and |e_v| < b + 2 k lp^3 / (3 sqrt(3)) (gamma: BLF_GAM_*, sigma^b: BLF_SIGB_*).
++ * With BLF_SAFE_EXT the damping term is continued beyond BLF_SAFE_RHO b by its tangent and the factor
++ * b^2 - xi^2 by a positive C1 decay.
++ * 0: law of the CDC paper (velocity barrier on BLF_MV_*, + alpha/2).
++ *
++ * @boolean
++ * @group BLF Control
++ */
++PARAM_DEFINE_INT32(BLF_XI_BARRIER, 0);
++
++/**
++ * Bound b of xi, x axis (BLF_XI_BARRIER)
++ *
++ * @unit m/s
++ * @min 0.01
++ * @max 20.0
++ * @decimal 3
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_B_X, 1.0f);
++
++/**
++ * Bound b of xi, y axis (BLF_XI_BARRIER)
++ *
++ * @unit m/s
++ * @min 0.01
++ * @max 20.0
++ * @decimal 3
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_B_Y, 1.0f);
++
++/**
++ * Bound b of xi, z axis (BLF_XI_BARRIER)
++ *
++ * @unit m/s
++ * @min 0.01
++ * @max 20.0
++ * @decimal 3
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_B_Z, 1.0f);
++
++/**
++ * Weight gamma of the position term, x axis (BLF_XI_BARRIER)
++ *
++ * Position term - gamma (b^2 - xi^2) eps / (lp^2 - eps^2) of the xi-barrier law; linearized stiffness
++ * sigma k lp^2 + gamma b^2 / lp^2.
++ *
++ * @min 0.001
++ * @max 100.0
++ * @decimal 3
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_GAM_X, 1.0f);
++
++/**
++ * Weight gamma of the position term, y axis (BLF_XI_BARRIER)
++ *
++ * Position term - gamma (b^2 - xi^2) eps / (lp^2 - eps^2) of the xi-barrier law; linearized stiffness
++ * sigma k lp^2 + gamma b^2 / lp^2.
++ *
++ * @min 0.001
++ * @max 100.0
++ * @decimal 3
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_GAM_Y, 1.0f);
++
++/**
++ * Weight gamma of the position term, z axis (BLF_XI_BARRIER)
++ *
++ * Position term - gamma (b^2 - xi^2) eps / (lp^2 - eps^2) of the xi-barrier law; linearized stiffness
++ * sigma k lp^2 + gamma b^2 / lp^2.
++ *
++ * @min 0.001
++ * @max 100.0
++ * @decimal 3
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_GAM_Z, 1.0f);
++
++/**
++ * Barrier damping sigma^b, x axis (BLF_XI_BARRIER)
++ *
++ * Damping - xi (sigma + sigma^b xi^2 / (b^2 - xi^2)) of the xi-barrier law (0: linear - sigma xi;
++ * sigma^b = sigma: - sigma b^2 xi / (b^2 - xi^2)).
++ *
++ * @min 0.0
++ * @max 100.0
++ * @decimal 3
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_SIGB_X, 0.0f);
++
++/**
++ * Barrier damping sigma^b, y axis (BLF_XI_BARRIER)
++ *
++ * Damping - xi (sigma + sigma^b xi^2 / (b^2 - xi^2)) of the xi-barrier law (0: linear - sigma xi;
++ * sigma^b = sigma: - sigma b^2 xi / (b^2 - xi^2)).
++ *
++ * @min 0.0
++ * @max 100.0
++ * @decimal 3
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_SIGB_Y, 0.0f);
++
++/**
++ * Barrier damping sigma^b, z axis (BLF_XI_BARRIER)
++ *
++ * Damping - xi (sigma + sigma^b xi^2 / (b^2 - xi^2)) of the xi-barrier law (0: linear - sigma xi;
++ * sigma^b = sigma: - sigma b^2 xi / (b^2 - xi^2)).
++ *
++ * @min 0.0
++ * @max 100.0
++ * @decimal 3
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_SIGB_Z, 0.0f);
++
++/**
++ * Disturbance compensation
++ *
++ * 0: Dv_hat = DU_hat = 0 in the control laws (observers keep running).
++ *
++ * @boolean
++ * @group BLF Control
++ */
++PARAM_DEFINE_INT32(BLF_COMP, 1);
++
++/**
++ * Compensation channels (diagnostics)
++ *
++ * With BLF_COMP = 1: bit 0 uses Dv_hat in the position law, bits 1, 2, 3 use DU_hat in the roll,
++ * pitch and yaw laws. 15 (all) is the paper/spec.
++ *
++ * @min 0
++ * @max 15
++ * @bit 0 position (Dv_hat)
++ * @bit 1 roll (DU_hat)
++ * @bit 2 pitch (DU_hat)
++ * @bit 3 yaw (DU_hat)
++ * @group BLF Control
++ */
++PARAM_DEFINE_INT32(BLF_COMP_MASK, 15);
++
++/**
++ * Output feedback
++ *
++ * 1: only position and attitude are measured (paper). 0: state feedback with the
++ * EKF velocity and the Euler-angle rates computed from the gyro.
++ *
++ * @boolean
++ * @group BLF Control
++ */
++PARAM_DEFINE_INT32(BLF_OF, 1);
++
++/* ------------------------------------------------------------------ saturations */
++
++/**
++ * Clip of Dv_hat and DU_hat in the laws
++ * @min 0.0
++ * @decimal 1
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_DSAT, 60.0f);
++
++/**
++ * Maximum tilt of u
++ * @unit deg
++ * @min 1.0
++ * @max 89.0
++ * @decimal 1
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_TILT_MAX, 70.0f);
++
++/**
++ * Minimum upward acceleration command (u_3 <= -BLF_U3_MIN)
++ * @unit m/s^2
++ * @min 0.0
++ * @decimal 2
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_U3_MIN, 1.0f);
++
++/**
++ * Maximum thrust T_max
++ *
++ * 0: BLF_FMAX (thrust at normalized thrust 1).
++ *
++ * @unit N
++ * @min 0.0
++ * @decimal 2
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_T_MAX, 0.0f);
++
++/**
++ * Vertical priority in the thrust saturation
++ *
++ * 1: T <= T_max is enforced by reducing the horizontal part of u first.
++ * 0: the whole u is scaled (sdsim.py).
++ *
++ * @boolean
++ * @group BLF Control
++ */
++PARAM_DEFINE_INT32(BLF_SAT_VPRIO, 0);
++
++/**
++ * Position prediction between samples
++ *
++ * 1: between position samples the law uses the last sample propagated with the
++ * predicted velocity. 0: the held sample (sdsim.py).
++ *
++ * @boolean
++ * @group BLF Control
++ */
++PARAM_DEFINE_INT32(BLF_PPRED, 0);
++
++/* ------------------------------------------------------------------ vehicle model */
++
++/**
++ * Mass
++ * @unit kg
++ * @min 0.01
++ * @decimal 4
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_MASS, 2.0643f);
++
++/**
++ * Inertia J_xx
++ * @unit kg m^2
++ * @min 0.0001
++ * @decimal 5
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_JXX, 0.02384f);
++
++/**
++ * Inertia J_yy
++ * @unit kg m^2
++ * @min 0.0001
++ * @decimal 5
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_JYY, 0.02394f);
++
++/**
++ * Inertia J_zz
++ * @unit kg m^2
++ * @min 0.0001
++ * @decimal 5
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_JZZ, 0.04400f);
++
++/**
++ * Thrust at normalized thrust 1
++ * @unit N
++ * @min 0.1
++ * @decimal 3
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_FMAX, 34.194f);
++
++/**
++ * Roll torque at normalized torque 1
++ * @unit Nm
++ * @min 0.001
++ * @decimal 4
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_TQMAX_X, 4.2072f);
++
++/**
++ * Pitch torque at normalized torque 1
++ * @unit Nm
++ * @min 0.001
++ * @decimal 4
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_TQMAX_Y, 4.2072f);
++
++/**
++ * Yaw torque at normalized torque 1
++ * @unit Nm
++ * @min 0.001
++ * @decimal 4
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_TQMAX_Z, 0.5471f);
++
++/**
++ * Heading of x_d in the allocation
++ *
++ * x_d = (cos psi_d, sin psi_d, 0); spec: 0.
++ *
++ * @unit deg
++ * @min -180.0
++ * @max 180.0
++ * @decimal 1
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_PSI_D, 0.0f);
++
++/* ------------------------------------------------------------------ flight management and scenarios */
++
++/**
++ * Flight command
++ *
++ * Set by the flight scripts, reset by the module when executed.
++ *
++ * @value 0 Hover
++ * @value 1 Start scenario (t = 0)
++ * @value 2 Land
++ * @value 3 Step test (BLF_STEP_*)
++ * @group BLF Control
++ */
++PARAM_DEFINE_INT32(BLF_CMD, 0);
++
++/**
++ * Flying controller
++ *
++ * 0: blf_control (offboard thrust and torque). 1: the standard PX4 multicopter cascade
++ * (mc_pos_control, mc_att_control, mc_rate_control; scenario S2): blf_control only publishes the
++ * reference of every flight phase as an offboard position setpoint with velocity and acceleration
++ * feed-forward, the disturbance wrench and blf_debug (errors with respect to the reference and to the
++ * PX4 attitude setpoint). The PX4 controllers must be running (airframe 4062).
++ *
++ * @value 0 blf_control
++ * @value 1 PX4 cascade (S2)
++ * @reboot_required true
++ * @group BLF Control
++ */
++PARAM_DEFINE_INT32(BLF_PX4, 0);
++
++/**
++ * Scenario
++ *
++ * @value 0 Hover (no reference change, no disturbance)
++ * @value 1 S1: elliptical helix with the paper disturbances
++ * @value 2 Hover with the paper disturbances
++ * @group BLF Control
++ */
++PARAM_DEFINE_INT32(BLF_SCEN, 1);
++
++/**
++ * Disturbance scale
++ *
++ * Multiplies the injected force and torque (F_ext = m Dv_paper / 4.34, tau_ext = J DU).
++ *
++ * @min 0.0
++ * @max 2.0
++ * @decimal 2
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_DIST_SCALE, 1.0f);
++
++/**
++ * S1 duration
++ * @unit s
++ * @min 0.5
++ * @decimal 2
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_S1_T, 6.0f);
++
++/**
++ * S1 braking time after the helix (quintic to rest)
++ * @unit s
++ * @min 0.2
++ * @decimal 2
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_S1_BRK, 2.0f);
++
++/**
++ * S1 vertical offset of the helix
++ *
++ * p_d = H + (0.4 t, 0.4 sin(pi t), -0.6 cos(pi t) + BLF_S1_ZOFF): 0 gives
++ * e_p(0) = (0, 0, 0.6) as in the paper.
++ *
++ * @unit m
++ * @decimal 2
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_S1_ZOFF, 0.0f);
++
++/**
++ * Takeoff altitude above the arming point (hover point H)
++ * @unit m
++ * @min 0.5
++ * @decimal 2
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_TKO_ALT, 2.5f);
++
++/**
++ * Takeoff duration (quintic reference)
++ * @unit s
++ * @min 1.0
++ * @decimal 2
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_TKO_T, 5.0f);
++
++/**
++ * Landing speed
++ * @unit m/s
++ * @min 0.1
++ * @decimal 2
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_LND_VEL, 0.5f);
++
++/**
++ * Step test: axis
++ *
++ * @value 0 Roll torque
++ * @value 1 Pitch torque
++ * @value 2 Yaw torque
++ * @value 3 Thrust
++ * @value 4 Hover point x
++ * @value 5 Hover point y
++ * @value 6 Hover point z
++ * @group BLF Control
++ */
++PARAM_DEFINE_INT32(BLF_STEP_AX, 0);
++
++/**
++ * Step test: amplitude
++ *
++ * Torque [N m] or thrust [N] added to the command (doublet +A, -A), or hover point offset [m].
++ *
++ * @decimal 3
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_STEP_AMP, 0.2f);
++
++/**
++ * Step test: duration of each half of the doublet
++ * @unit s
++ * @min 0.005
++ * @decimal 3
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_STEP_T, 0.1f);
++
++/**
++ * Wind model of the simulation (scenario S3)
++ *
++ * 1: the BlfWrenchSystem Gazebo plugin runs the wind model with the wind of BLF_WIND_SPD/DIR/GUST: gz wind entity
++ * (rotor drag of the MulticopterMotorModel with the velocity relative to the air) and quadratic body drag.
++ * The controller does not use it. 0: no wind, no body drag (S1/S2).
++ *
++ * @boolean
++ * @group BLF Control
++ */
++PARAM_DEFINE_INT32(BLF_WIND_EN, 0);
++
++/**
++ * Mean wind speed (scenario S3)
++ *
++ * The mean wind follows changes of this parameter with the first-order time constant BLF_WIND_TC.
++ *
++ * @unit m/s
++ * @min 0.0
++ * @max 20.0
++ * @decimal 2
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_WIND_SPD, 0.0f);
++
++/**
++ * Wind direction (scenario S3)
++ *
++ * Direction toward which the wind blows, NED heading (90: toward +y, east, lateral to the S1 helix that
++ * advances along x).
++ *
++ * @unit deg
++ * @min -180.0
++ * @max 360.0
++ * @decimal 1
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_WIND_DIR, 90.0f);
++
++/**
++ * Gusts (scenario S3)
++ *
++ * Added to the mean wind along its direction while a scenario runs (scenario clock t). 1: three discrete
++ * 1-cosine gusts (MIL-F-8785C shape, A/2 (1 - cos(2 pi (t - t0)/d))) of amplitude A = BLF_WIND_GAMP (default 3 m/s):
++ * +A, d = 1.0 s at t0 = 1.0 s; -A, d = 1.0 s at t0 = 2.5 s; +A, d = 0.5 s at t0 = 4.0 s.
++ *
++ * @value 0 None
++ * @value 1 1-cosine gust sequence
++ * @group BLF Control
++ */
++PARAM_DEFINE_INT32(BLF_WIND_GUST, 0);
++
++/**
++ * Gust amplitude (scenario S3)
++ *
++ * Amplitude A of the 1-cosine gusts of BLF_WIND_GUST 1 (gusts +A, -A, +A added to the mean wind).
++ *
++ * @unit m/s
++ * @min 0.0
++ * @max 15.0
++ * @decimal 2
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_WIND_GAMP, 3.0f);
++
++/**
++ * Wind ramp time constant (scenario S3)
++ *
++ * First-order time constant of the mean wind after a change of BLF_WIND_SPD.
++ *
++ * @unit s
++ * @min 0.05
++ * @max 10.0
++ * @decimal 2
++ * @group BLF Control
++ */
++PARAM_DEFINE_FLOAT(BLF_WIND_TC, 1.0f);
+diff --git a/src/modules/logger/logged_topics.cpp b/src/modules/logger/logged_topics.cpp
+index bdca16eae312ede0cb2a23e58b4d2eac796c3c2f..a52ff87ca5155f63a0772cad72e583187f1d9ca4 100644
+--- a/src/modules/logger/logged_topics.cpp
++++ b/src/modules/logger/logged_topics.cpp
+@@ -265,6 +265,25 @@ void LoggedTopics::add_default_topics()
+ #ifdef CONFIG_BOARD_UAVCAN_INTERFACES
+ 	add_topic_multi("can_interface_status", 100, CONFIG_BOARD_UAVCAN_INTERFACES);
+ #endif
++
++	// blf_control (BLF + EHGO output-feedback controller): controller and ground-truth signals at full rate (last in the
++	// function: the intervals set here override those of the blocks above)
++	add_topic("blf_debug");
++	add_topic("blf_wrench");
++	add_topic("blf_aero");
++	add_topic("trajectory_setpoint");
++	add_topic("vehicle_local_position");
++	add_topic("vehicle_attitude");
++	add_topic("vehicle_angular_velocity");
++	add_topic("vehicle_thrust_setpoint");
++	add_topic("vehicle_torque_setpoint");
++	add_topic("actuator_motors");
++	add_topic("sensor_combined");
++	add_topic("vehicle_angular_velocity_groundtruth");
++	add_topic("vehicle_attitude_groundtruth");
++	add_topic("vehicle_local_position_groundtruth");
++	add_optional_topic("hover_thrust_estimate");
++	add_optional_topic_multi("control_allocator_status", 0, 2);
+ }
+ 
+ void LoggedTopics::add_high_rate_topics()
+diff --git a/src/modules/logger/messages.h b/src/modules/logger/messages.h
+index d676f5222c6209afcdbbd66c384f2821c710798c..4b4dff29f9559c8e321d164f8bc94dc012801081 100644
+--- a/src/modules/logger/messages.h
++++ b/src/modules/logger/messages.h
+@@ -116,7 +116,7 @@ struct ulog_message_format_s {
+ 	uint16_t msg_size; ///< size of message - ULOG_MSG_HEADER_LEN
+ 	uint8_t msg_type = static_cast<uint8_t>(ULogMessageType::FORMAT);
+ 
+-	char format[1600];
++	char format[2400]; // 1600 upstream; larger so that long formats + reader leftover fit (blf_debug)
+ };
+ 
+ /**
+diff --git a/src/modules/simulation/gz_bridge/GZBridge.cpp b/src/modules/simulation/gz_bridge/GZBridge.cpp
+index 3ef65e186f52201eb2c2c926642aa079e5529c48..c0920f04430e313dcc3ee07cc689f61eb1bf4144 100644
+--- a/src/modules/simulation/gz_bridge/GZBridge.cpp
++++ b/src/modules/simulation/gz_bridge/GZBridge.cpp
+@@ -61,6 +61,14 @@ GZBridge::~GZBridge()
+ 
+ int GZBridge::init()
+ {
++	// optional seed of the simulated odometry noise (rand(), generate_wgn()): PX4_GZ_SEED, also passed to the gz server
++	const char *seed = getenv("PX4_GZ_SEED");
++
++	if (seed && seed[0] != '\0') {
++		srand((unsigned)strtoul(seed, nullptr, 10));
++		PX4_INFO("random seed %s", seed);
++	}
++
+ 	// REQUIRED:
+ 	if (!subscribeClock(true)) {
+ 		return PX4_ERROR;
+@@ -156,6 +164,16 @@ int GZBridge::init()
+ 		return PX4_ERROR;
+ 	}
+ 
++	// external wrench for disturbance injection (only consumed if the world loads BlfWrenchSystem)
++	_blf_wrench_pub = _node.Advertise<gz::msgs::EntityWrench>("/world/" + _world_name + "/blf_wrench");
++	_blf_wind_pub = _node.Advertise<gz::msgs::Vector3d>("/world/" + _world_name + "/blf_wind");
++	_blf_viz_pub = _node.Advertise<gz::msgs::Float_V>("/world/" + _world_name + "/blf_viz");
++	_blf_scen_param = param_find("BLF_SCEN");
++
++	if (!_node.Subscribe("/world/" + _world_name + "/blf_aero", &GZBridge::blfAeroCallback, this)) {
++		PX4_WARN("failed to subscribe to /world/%s/blf_aero", _world_name.c_str());
++	}
++
+ 	ScheduleNow();
+ 	return OK;
+ }
+@@ -344,6 +362,80 @@ void GZBridge::clockCallback(const gz::msgs::Clock &msg)
+ 		// Keep monotonic clock synchronized
+ 		px4_clock_settime(CLOCK_MONOTONIC, &ts);
+ 	}
++
++	forwardBlfWrench();
++	forwardBlfViz();
++}
++
++void GZBridge::forwardBlfViz()
++{
++	blf_debug_s dbg;
++
++	if (!_blf_viz_pub.Valid() || !_blf_debug_sub.update(&dbg) || dbg.timestamp < _blf_viz_last + 20000) {
++		return;
++	}
++
++	_blf_viz_last = dbg.timestamp;
++	int32_t scen = 0;
++
++	if (_blf_scen_param != PARAM_INVALID) {
++		param_get(_blf_scen_param, &scen);
++	}
++
++	// [t_scen, scenario id, e_p world ENU (3)]: the plugin draws the reference at vehicle position - e_p
++	gz::msgs::Float_V msg;
++	msg.add_data(dbg.t_scen);
++	msg.add_data(static_cast<float>(scen));
++	msg.add_data(dbg.e_p[1]);
++	msg.add_data(dbg.e_p[0]);
++	msg.add_data(-dbg.e_p[2]);
++	_blf_viz_pub.Publish(msg);
++}
++
++void GZBridge::forwardBlfWrench()
++{
++	blf_wrench_s wrench;
++
++	if (!_blf_wrench_pub.Valid() || !_blf_wrench_sub.update(&wrench)) {
++		return;
++	}
++
++	// NED force -> ENU (world), FRD torque -> FLU (body)
++	gz::msgs::EntityWrench msg;
++	msg.mutable_entity()->set_name(_model_name);
++	msg.mutable_entity()->set_type(gz::msgs::Entity::MODEL);
++	gz::msgs::Set(msg.mutable_wrench()->mutable_force(),
++		      gz::math::Vector3d(wrench.force_ned[1], wrench.force_ned[0], -wrench.force_ned[2]));
++	gz::msgs::Set(msg.mutable_wrench()->mutable_torque(),
++		      gz::math::Vector3d(wrench.torque_frd[0], -wrench.torque_frd[1], -wrench.torque_frd[2]));
++	_blf_wrench_pub.Publish(msg);
++
++	// wind (S3): NED -> ENU; the plugin runs the wind model only while these messages arrive
++	if (wrench.wind_enabled && _blf_wind_pub.Valid()) {
++		gz::msgs::Vector3d wind;
++		gz::msgs::Set(&wind, gz::math::Vector3d(wrench.wind_ned[1], wrench.wind_ned[0], -wrench.wind_ned[2]));
++		_blf_wind_pub.Publish(wind);
++	}
++}
++
++void GZBridge::blfAeroCallback(const gz::msgs::Float_V &msg)
++{
++	// [total, body drag, rotor drag, wind, v_air] in world ENU -> NED
++	if (msg.data_size() < 15) {
++		return;
++	}
++
++	blf_aero_s aero{};
++	float *dst[5] {aero.force_ned, aero.force_body_ned, aero.force_rotor_ned, aero.wind_ned, aero.v_air_ned};
++
++	for (int k = 0; k < 5; k++) {
++		dst[k][0] = msg.data(3 * k + 1);
++		dst[k][1] = msg.data(3 * k);
++		dst[k][2] = -msg.data(3 * k + 2);
++	}
++
++	aero.timestamp = hrt_absolute_time();
++	_blf_aero_pub.publish(aero);
+ }
+ 
+ void GZBridge::opticalFlowCallback(const px4::msgs::OpticalFlow &msg)
+@@ -601,6 +693,15 @@ void GZBridge::odometryCallback(const gz::msgs::OdometryWithCovariance &msg)
+ 	report.position[1] = msg.pose_with_covariance().pose().position().x();
+ 	report.position[2] = -msg.pose_with_covariance().pose().position().z();
+ 
++	// position noise of the external-vision source (the gz OdometryPublisher only perturbs the twist)
++	const float pos_noise = _sim_gz_odom_pn.get();
++
++	if (pos_noise > 0.f) {
++		for (int i = 0; i < 3; i++) {
++			report.position[i] += pos_noise * generate_wgn();
++		}
++	}
++
+ 	// gz odometry orientation is "body FLU->ENU" and needs to be converted in "body FRD->NED"
+ 	gz::msgs::Quaternion pose_orientation = msg.pose_with_covariance().pose().orientation();
+ 	gz::math::Quaterniond q_gr = gz::math::Quaterniond(
+diff --git a/src/modules/simulation/gz_bridge/GZBridge.hpp b/src/modules/simulation/gz_bridge/GZBridge.hpp
+index 9f90f4dfea49565acb25432de17f9e388657c8c0..ba963005dc9af5ab54945975231c7d3795786cb3 100644
+--- a/src/modules/simulation/gz_bridge/GZBridge.hpp
++++ b/src/modules/simulation/gz_bridge/GZBridge.hpp
+@@ -53,6 +53,10 @@
+ #include <uORB/topics/parameter_update.h>
+ #include <uORB/topics/differential_pressure.h>
+ #include <uORB/topics/distance_sensor.h>
++#include <uORB/topics/blf_wrench.h>
++#include <uORB/topics/blf_aero.h>
++#include <uORB/topics/blf_debug.h>
++#include <gz/msgs/float_v.pb.h>
+ #include <uORB/topics/sensor_accel.h>
+ #include <uORB/topics/sensor_gyro.h>
+ #include <uORB/topics/sensor_gps.h>
+@@ -179,6 +183,21 @@ private:
+ 	bool _realtime_clock_set{false};
+ 	gz::transport::Node _node;
+ 
++	// external wrench requested by blf_control (disturbance injection), forwarded to the BlfWrenchSystem plugin
++	void forwardBlfWrench();
++	uORB::Subscription _blf_wrench_sub{ORB_ID(blf_wrench)};
++	gz::transport::Node::Publisher _blf_wrench_pub;
++	// wind of scenario S3 (BLF_WIND_EN) forwarded to the plugin, and the aerodynamic force it reports
++	gz::transport::Node::Publisher _blf_wind_pub;
++	// video (BlfVideoSystem plugin): scenario time, scenario id and position error, 50 Hz of simulation time
++	void forwardBlfViz();
++	uORB::Subscription _blf_debug_sub{ORB_ID(blf_debug)};
++	gz::transport::Node::Publisher _blf_viz_pub;
++	uint64_t _blf_viz_last{0};
++	param_t _blf_scen_param{PARAM_INVALID};
++	void blfAeroCallback(const gz::msgs::Float_V &msg);
++	uORB::Publication<blf_aero_s> _blf_aero_pub{ORB_ID(blf_aero)};
++
+ 	// GPS noise model
+ 	float _gps_pos_noise_n = 0.0f;
+ 	float _gps_pos_noise_e = 0.0f;
+@@ -200,6 +219,7 @@ private:
+ 		(ParamInt<px4::params::SIM_GZ_EN_ASPD>) _sim_gz_en_aspd,
+ 		(ParamInt<px4::params::SIM_GZ_EN_BARO>) _sim_gz_en_baro,
+ 		(ParamInt<px4::params::SIM_GZ_EN_ODOM>) _sim_gz_en_odom,
++		(ParamFloat<px4::params::SIM_GZ_ODOM_PN>) _sim_gz_odom_pn,
+ 		(ParamInt<px4::params::SIM_GZ_EN_GPS>) _sim_gz_en_gps
+ 	)
+ };
+diff --git a/src/modules/simulation/gz_bridge/parameters.c b/src/modules/simulation/gz_bridge/parameters.c
+index 0616da562f6a486ab8167e957cee91366f219bd6..48ffbe8866393fbc84ba50da0d4c00c98327fc31 100644
+--- a/src/modules/simulation/gz_bridge/parameters.c
++++ b/src/modules/simulation/gz_bridge/parameters.c
+@@ -95,6 +95,21 @@ PARAM_DEFINE_INT32(SIM_GZ_EN_BARO, 1);
+  */
+ PARAM_DEFINE_INT32(SIM_GZ_EN_ODOM, 1);
+ 
++/**
++ * Odometry position noise
++ *
++ * Standard deviation of the white Gaussian noise added to each axis of the position of the
++ * Gazebo odometry (vehicle_visual_odometry, external vision). The gz OdometryPublisher
++ * gaussian_noise only perturbs the twist.
++ *
++ * @unit m
++ * @min 0
++ * @max 1
++ * @decimal 4
++ * @group Simulation
++ */
++PARAM_DEFINE_FLOAT(SIM_GZ_ODOM_PN, 0.0f);
++
+ /**
+  * Enable GPS/NavSat sensor in Gazebo bridge
+  *
+diff --git a/src/modules/simulation/gz_plugins/CMakeLists.txt b/src/modules/simulation/gz_plugins/CMakeLists.txt
+index 7fc65c8b5bf3a37033af9c95e57bf638b54ee6bb..d39aad2df40f34e9493949e7556a3b7bb97ab74a 100644
+--- a/src/modules/simulation/gz_plugins/CMakeLists.txt
++++ b/src/modules/simulation/gz_plugins/CMakeLists.txt
+@@ -70,11 +70,13 @@ if (gz-transport_FOUND)
+     add_subdirectory(generic_motor)
+     add_subdirectory(buoyancy)
+     add_subdirectory(spacecraft_thruster)
++    add_subdirectory(blf_wrench)
++    add_subdirectory(blf_video)
+ 
+     # Add an alias target for each plugin
+     if (TARGET GstCameraSystem)
+-        add_custom_target(px4_gz_plugins ALL DEPENDS OpticalFlowSystem MovingPlatformController TemplatePlugin GenericMotorModelPlugin BuoyancySystemPlugin GstCameraSystem SpacecraftThrusterModelPlugin)
++        add_custom_target(px4_gz_plugins ALL DEPENDS OpticalFlowSystem MovingPlatformController TemplatePlugin GenericMotorModelPlugin BuoyancySystemPlugin GstCameraSystem SpacecraftThrusterModelPlugin BlfWrenchSystem)
+     else()
+-        add_custom_target(px4_gz_plugins ALL DEPENDS OpticalFlowSystem MovingPlatformController TemplatePlugin GenericMotorModelPlugin BuoyancySystemPlugin SpacecraftThrusterModelPlugin)
++        add_custom_target(px4_gz_plugins ALL DEPENDS OpticalFlowSystem MovingPlatformController TemplatePlugin GenericMotorModelPlugin BuoyancySystemPlugin SpacecraftThrusterModelPlugin BlfWrenchSystem)
+     endif()
+ endif()
+diff --git a/src/modules/simulation/gz_plugins/blf_video/BlfVideoSystem.cpp b/src/modules/simulation/gz_plugins/blf_video/BlfVideoSystem.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..30e1de2ee997a32a3847b571199ef0a8db1e7775
+--- /dev/null
++++ b/src/modules/simulation/gz_plugins/blf_video/BlfVideoSystem.cpp
+@@ -0,0 +1,277 @@
++/****************************************************************************
++ *
++ *   Copyright (c) 2026 PX4 Development Team. All rights reserved.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ *
++ * 1. Redistributions of source code must retain the above copyright
++ *	notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *	notice, this list of conditions and the following disclaimer in
++ *	the documentation and/or other materials provided with the
++ *	distribution.
++ * 3. Neither the name PX4 nor the names of its contributors may be
++ *	used to endorse or promote products derived from this software
++ *	without specific prior written permission.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
++ * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
++ * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
++ * FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
++ * COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
++ * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
++ * BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS
++ * OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED
++ * AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
++ * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
++ * ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
++ * POSSIBILITY OF SUCH DAMAGE.
++ *
++ ****************************************************************************/
++
++
++/**
++ * @file BlfVideoSystem.cpp
++ *
++ * Gazebo world system for the comparison videos of blf_control (scripts/record_videos.sh):
++ *  - follow camera: the static camera model is moved to the vehicle position (low-passed, time constant
++ *    follow_tc) plus camera_offset, looking at it;
++ *  - reference marker: sphere at the current reference position, drawn at vehicle position - e_p (e_p from the
++ *    /world/<world>/blf_viz messages of gz_bridge: [t_scen, BLF_SCEN, e_p ENU]), so that no frame origin is needed;
++ *  - reference path: when an S1 helix scenario (BLF_SCEN 1) starts, the path_count spheres path_prefix<i> are placed on
++ *    the whole helix p_d(t) - p_d(0) = (0.4 sin(pi t), 0.4 t, 0.6 (cos(pi t) - 1)) ENU, t in [0, path_T] (helix scenario S1 of the paper);
++ *  - vehicle trail: the trail_count spheres trail_prefix<i> hold the last trail_count positions of the vehicle, one every
++ *    trail_period (ring buffer: one sphere moves per period); with trail_reset_on_start the trail is cleared when a
++ *    scenario starts (t_scen crosses 0).
++ * Hidden models are parked 20 m below the ground.
++ */
++
++#include <cmath>
++#include <mutex>
++#include <string>
++#include <vector>
++
++#include <gz/math/Pose3.hh>
++#include <gz/msgs/float_v.pb.h>
++#include <gz/plugin/Register.hh>
++#include <gz/sim/EntityComponentManager.hh>
++#include <gz/sim/Link.hh>
++#include <gz/sim/Model.hh>
++#include <gz/sim/System.hh>
++#include <gz/sim/components/Model.hh>
++#include <gz/sim/components/Name.hh>
++#include <gz/sim/components/Pose.hh>
++#include <gz/sim/components/World.hh>
++#include <gz/transport/Node.hh>
++
++namespace custom
++{
++class BlfVideoSystem:
++	public gz::sim::System,
++	public gz::sim::ISystemConfigure,
++	public gz::sim::ISystemPreUpdate
++{
++public:
++	void Configure(const gz::sim::Entity &entity, const std::shared_ptr<const sdf::Element> &sdf,
++		       gz::sim::EntityComponentManager &ecm, gz::sim::EventManager &) final
++	{
++		_model_prefix = sdf->Get<std::string>("model_prefix", _model_prefix).first;
++		_link_name = sdf->Get<std::string>("link_name", _link_name).first;
++		_camera_model = sdf->Get<std::string>("camera_model", _camera_model).first;
++		_camera_offset = sdf->Get<gz::math::Vector3d>("camera_offset", _camera_offset).first;
++		_follow_tc = sdf->Get<double>("follow_tc", _follow_tc).first;
++		_reference_model = sdf->Get<std::string>("reference_model", _reference_model).first;
++		_path_prefix = sdf->Get<std::string>("path_prefix", "").first;
++		_path_count = sdf->Get<int>("path_count", 0).first;
++		_path_T = sdf->Get<double>("path_T", 6.0).first;
++		_trail_prefix = sdf->Get<std::string>("trail_prefix", "").first;
++		_trail_count = sdf->Get<int>("trail_count", 0).first;
++		_trail_period = sdf->Get<double>("trail_period", 0.05).first;
++		_trail_reset = sdf->Get<bool>("trail_reset_on_start", false).first;
++
++		const gz::math::Vector3d d = -_camera_offset;
++		_camera_rot = gz::math::Quaterniond(0.0, std::atan2(-d.Z(), std::hypot(d.X(), d.Y())), std::atan2(d.Y(), d.X()));
++
++		const auto name = ecm.Component<gz::sim::components::Name>(entity);
++		const std::string world = name ? name->Data() : "blf_world";
++		_node.Subscribe("/world/" + world + "/blf_viz", &BlfVideoSystem::onViz, this);
++	}
++
++	void PreUpdate(const gz::sim::UpdateInfo &info, gz::sim::EntityComponentManager &ecm) final
++	{
++		if (_link == gz::sim::kNullEntity) {
++			resolve(ecm);
++			return;
++		}
++
++		const auto pose = gz::sim::Link(_link).WorldPose(ecm);
++
++		if (!pose) {
++			return;
++		}
++
++		const gz::math::Vector3d p = pose->Pos();
++		const double t = std::chrono::duration<double>(info.simTime).count();
++		const double dt = (_t_last < 0.0) ? 0.0 : t - _t_last;
++		_t_last = t;
++
++		// follow camera
++		if (_camera != gz::sim::kNullEntity) {
++			if (!_cam_init) {
++				_p_cam = p;
++				_cam_init = true;
++
++			} else if (dt > 0.0) {
++				_p_cam += (p - _p_cam) * std::min(1.0, dt / std::max(_follow_tc, 1e-3));
++			}
++
++			setPose(ecm, _camera, gz::math::Pose3d(_p_cam + _camera_offset, _camera_rot));
++		}
++
++		float t_scen = -1.f, scen = 0.f;
++		gz::math::Vector3d e_p;
++		bool fresh = false;
++		{
++			std::lock_guard<std::mutex> lock(_mutex);
++			fresh = _new_viz;
++			_new_viz = false;
++			t_scen = _t_scen;
++			scen = _scen;
++			e_p = _e_p;
++		}
++
++		if (fresh && _reference != gz::sim::kNullEntity) {
++			const gz::math::Vector3d pd = p - e_p;
++			setPose(ecm, _reference, gz::math::Pose3d(pd, gz::math::Quaterniond::Identity));
++
++			// optionally, the trail restarts with the scenario (no takeoff/settling in it)
++			if (t_scen >= 0.f && _prev_t_scen < 0.f && _trail_reset) {
++				for (const auto &e : _trail) {
++					setPose(ecm, e, gz::math::Pose3d(gz::math::Vector3d(0, 0, -20), gz::math::Quaterniond::Identity));
++				}
++
++				_trail_next = 0;
++			}
++
++			// whole helix at the start of an S1 scenario
++			if (t_scen >= 0.f && _prev_t_scen < 0.f) {
++				for (size_t i = 0; i < _path.size(); i++) {
++					const double s = _path_T * i / std::max<size_t>(1, _path.size() - 1);
++					const gz::math::Vector3d q = (static_cast<int>(scen) == 1)
++								     ? pd + gz::math::Vector3d(0.4 * std::sin(M_PI * s), 0.4 * s, 0.6 * (std::cos(M_PI * s) - 1.0))
++								     : gz::math::Vector3d(0, 0, -20);
++					setPose(ecm, _path[i], gz::math::Pose3d(q, gz::math::Quaterniond::Identity));
++				}
++			}
++
++			_prev_t_scen = t_scen;
++		}
++
++		// vehicle trail
++		// (ring: every trail_period the oldest sphere moves to the current position)
++		if (!_trail.empty() && t - _last_trail >= _trail_period) {
++			_last_trail = t;
++			setPose(ecm, _trail[_trail_next], gz::math::Pose3d(p, gz::math::Quaterniond::Identity));
++			_trail_next = (_trail_next + 1) % _trail.size();
++		}
++	}
++
++private:
++	void onViz(const gz::msgs::Float_V &msg)
++	{
++		if (msg.data_size() < 5) {
++			return;
++		}
++
++		std::lock_guard<std::mutex> lock(_mutex);
++		_t_scen = msg.data(0);
++		_scen = msg.data(1);
++		_e_p = gz::math::Vector3d(msg.data(2), msg.data(3), msg.data(4));
++		_new_viz = true;
++	}
++
++	void resolve(gz::sim::EntityComponentManager &ecm)
++	{
++		// the vehicle: first model whose name starts with model_prefix
++		ecm.Each<gz::sim::components::Model, gz::sim::components::Name>(
++			[&](const gz::sim::Entity & e, const gz::sim::components::Model *, const gz::sim::components::Name * n) -> bool {
++				if (n->Data().rfind(_model_prefix, 0) == 0)
++				{
++					const auto link = gz::sim::Model(e).LinkByName(ecm, _link_name);
++
++					if (link != gz::sim::kNullEntity) {
++						_link = link;
++						return false;
++					}
++				}
++
++				return true;
++			});
++
++		if (_link == gz::sim::kNullEntity) {
++			return;
++		}
++
++		_camera = find(ecm, _camera_model);
++		_reference = find(ecm, _reference_model);
++
++		for (int i = 0; i < _path_count; i++) {
++			_path.push_back(find(ecm, _path_prefix + std::to_string(i)));
++		}
++
++		for (int i = 0; i < _trail_count; i++) {
++			_trail.push_back(find(ecm, _trail_prefix + std::to_string(i)));
++		}
++	}
++
++	static gz::sim::Entity find(gz::sim::EntityComponentManager &ecm, const std::string &name)
++	{
++		if (name.empty()) {
++			return gz::sim::kNullEntity;
++		}
++
++		return ecm.EntityByComponents(gz::sim::components::Name(name), gz::sim::components::Model());
++	}
++
++	static void setPose(gz::sim::EntityComponentManager &ecm, gz::sim::Entity e, const gz::math::Pose3d &pose)
++	{
++		// static models: update the Pose component (read by the rendering and sensors systems)
++		if (e == gz::sim::kNullEntity) {
++			return;
++		}
++
++		auto comp = ecm.Component<gz::sim::components::Pose>(e);
++
++		if (comp) {
++			*comp = gz::sim::components::Pose(pose);
++			ecm.SetChanged(e, gz::sim::components::Pose::typeId, gz::sim::ComponentState::OneTimeChange);
++		}
++	}
++
++	gz::transport::Node _node;
++	std::mutex _mutex;
++	std::string _model_prefix{"x500"};
++	std::string _link_name{"base_link"};
++	std::string _camera_model{"blf_cam"};
++	gz::math::Vector3d _camera_offset{2.5, -3.5, 1.5};
++	gz::math::Quaterniond _camera_rot;
++	double _follow_tc{0.5};
++	std::string _reference_model{"blf_ref"};
++	std::string _path_prefix, _trail_prefix;
++	int _path_count{0}, _trail_count{0};
++	double _path_T{6.0}, _trail_period{0.05};
++	gz::sim::Entity _link{gz::sim::kNullEntity}, _camera{gz::sim::kNullEntity}, _reference{gz::sim::kNullEntity};
++	std::vector<gz::sim::Entity> _path, _trail;
++	size_t _trail_next{0};
++	bool _trail_reset{false};
++	gz::math::Vector3d _p_cam, _e_p;
++	bool _cam_init{false}, _new_viz{false};
++	float _t_scen{-1.f}, _scen{0.f}, _prev_t_scen{-1.f};
++	double _t_last{-1.0}, _last_trail{-1e9};
++};
++} // namespace custom
++
++GZ_ADD_PLUGIN(custom::BlfVideoSystem, gz::sim::System, custom::BlfVideoSystem::ISystemConfigure,
++	      custom::BlfVideoSystem::ISystemPreUpdate)
+diff --git a/src/modules/simulation/gz_plugins/blf_video/CMakeLists.txt b/src/modules/simulation/gz_plugins/blf_video/CMakeLists.txt
+new file mode 100644
+index 0000000000000000000000000000000000000000..c502da59a8e9f51032d8def79813fef3de03a15f
+--- /dev/null
++++ b/src/modules/simulation/gz_plugins/blf_video/CMakeLists.txt
+@@ -0,0 +1,49 @@
++############################################################################
++#
++#   Copyright (c) 2026 PX4 Development Team. All rights reserved.
++#
++# Redistribution and use in source and binary forms, with or without
++# modification, are permitted provided that the following conditions
++# are met:
++#
++# 1. Redistributions of source code must retain the above copyright
++#    notice, this list of conditions and the following disclaimer.
++# 2. Redistributions in binary form must reproduce the above copyright
++#    notice, this list of conditions and the following disclaimer in
++#    the documentation and/or other materials provided with the
++#    distribution.
++# 3. Neither the name PX4 nor the names of its contributors may be
++#    used to endorse or promote products derived from this software
++#    without specific prior written permission.
++#
++# THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
++# "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
++# LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
++# FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
++# COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
++# INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
++# BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS
++# OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED
++# AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
++# LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
++# ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
++# POSSIBILITY OF SUCH DAMAGE.
++#
++############################################################################
++
++# External wrench at the CoM for disturbance injection (blf_control -> gz_bridge -> this system).
++project(BlfVideoSystem)
++
++add_library(${PROJECT_NAME} SHARED
++    BlfVideoSystem.cpp
++)
++
++target_link_libraries(${PROJECT_NAME}
++    PUBLIC ${GZ_PLUGIN_TARGET}
++    PUBLIC ${GZ_SIM_TARGET}
++    PUBLIC ${GZ_TRANSPORT_TARGET}
++)
++
++target_include_directories(${PROJECT_NAME}
++    PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
++)
+diff --git a/src/modules/simulation/gz_plugins/blf_wrench/BlfWrenchSystem.cpp b/src/modules/simulation/gz_plugins/blf_wrench/BlfWrenchSystem.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..4e2927d7fab09636b24d3929fbaa9b78f5e9933d
+--- /dev/null
++++ b/src/modules/simulation/gz_plugins/blf_wrench/BlfWrenchSystem.cpp
+@@ -0,0 +1,286 @@
++/****************************************************************************
++ *
++ *   Copyright (c) 2026 PX4 Development Team. All rights reserved.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ *
++ * 1. Redistributions of source code must retain the above copyright
++ *	notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *	notice, this list of conditions and the following disclaimer in
++ *	the documentation and/or other materials provided with the
++ *	distribution.
++ * 3. Neither the name PX4 nor the names of its contributors may be
++ *	used to endorse or promote products derived from this software
++ *	without specific prior written permission.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
++ * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
++ * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
++ * FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
++ * COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
++ * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
++ * BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS
++ * OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED
++ * AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
++ * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
++ * ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
++ * POSSIBILITY OF SUCH DAMAGE.
++ *
++ ****************************************************************************/
++
++
++#include "BlfWrenchSystem.hpp"
++
++#include <cmath>
++
++#include <gz/msgs/float_v.pb.h>
++#include <gz/plugin/Register.hh>
++#include <gz/sim/Joint.hh>
++#include <gz/sim/Link.hh>
++#include <gz/sim/Model.hh>
++#include <gz/sim/Util.hh>
++#include <gz/sim/World.hh>
++#include <gz/sim/components/Inertial.hh>
++#include <gz/sim/components/JointVelocity.hh>
++#include <gz/sim/components/LinearVelocity.hh>
++#include <gz/sim/components/Model.hh>
++#include <gz/sim/components/Name.hh>
++#include <gz/sim/components/Pose.hh>
++#include <gz/sim/components/Wind.hh>
++
++using namespace custom;
++
++GZ_ADD_PLUGIN(
++	BlfWrenchSystem,
++	gz::sim::System,
++	gz::sim::ISystemConfigure,
++	gz::sim::ISystemPreUpdate
++)
++
++void BlfWrenchSystem::Configure(const gz::sim::Entity &entity,
++				const std::shared_ptr<const sdf::Element> &sdf,
++				gz::sim::EntityComponentManager &ecm,
++				gz::sim::EventManager &)
++{
++	if (sdf->HasElement("link_name")) {
++		_link_name = sdf->Get<std::string>("link_name");
++	}
++
++	if (sdf->HasElement("air_density")) {
++		_rho = sdf->Get<double>("air_density");
++	}
++
++	if (sdf->HasElement("body_cda")) {
++		_cda = sdf->Get<gz::math::Vector3d>("body_cda");
++	}
++
++	if (sdf->HasElement("rotor_drag_coefficient")) {
++		_rotor_drag_coef = sdf->Get<double>("rotor_drag_coefficient");
++	}
++
++	if (sdf->HasElement("rotor_velocity_slowdown")) {
++		_rotor_slowdown = sdf->Get<double>("rotor_velocity_slowdown");
++	}
++
++	if (sdf->HasElement("rotor_count")) {
++		_rotor_count = sdf->Get<int>("rotor_count");
++	}
++
++	if (sdf->HasElement("report_every")) {
++		_report_every = std::max(1, sdf->Get<int>("report_every"));
++	}
++
++	const auto world_name = gz::sim::World(entity).Name(ecm).value_or("default");
++	const std::string topic = "/world/" + world_name + "/blf_wrench";
++
++	if (!_node.Subscribe(topic, &BlfWrenchSystem::onWrench, this)) {
++		gzerr << "[BlfWrenchSystem] failed to subscribe to " << topic << std::endl;
++
++	} else {
++		gzmsg << "[BlfWrenchSystem] listening on " << topic << std::endl;
++	}
++
++	const std::string wind_topic = "/world/" + world_name + "/blf_wind";
++
++	if (!_node.Subscribe(wind_topic, &BlfWrenchSystem::onWind, this)) {
++		gzerr << "[BlfWrenchSystem] failed to subscribe to " << wind_topic << std::endl;
++	}
++
++	_aero_pub = _node.Advertise<gz::msgs::Float_V>("/world/" + world_name + "/blf_aero");
++
++	// wind entity read by the MulticopterMotorModel (rotor drag with the velocity relative to the air)
++	_wind_entity = ecm.EntityByComponents(gz::sim::components::Wind());
++
++	if (_wind_entity == gz::sim::kNullEntity) {
++		_wind_entity = ecm.CreateEntity();
++		ecm.CreateComponent(_wind_entity, gz::sim::components::Wind());
++		ecm.CreateComponent(_wind_entity, gz::sim::components::WorldLinearVelocity(gz::math::Vector3d::Zero));
++	}
++
++	gzmsg << "[BlfWrenchSystem] wind: body CdA " << _cda << " m^2, air density " << _rho << " kg/m^3, rotor drag "
++	      << _rotor_drag_coef << std::endl;
++}
++
++void BlfWrenchSystem::onWrench(const gz::msgs::EntityWrench &msg)
++{
++	std::lock_guard<std::mutex> lock(_mutex);
++	_model_name = msg.entity().name();
++	_force_world.Set(msg.wrench().force().x(), msg.wrench().force().y(), msg.wrench().force().z());
++	_torque_body.Set(msg.wrench().torque().x(), msg.wrench().torque().y(), msg.wrench().torque().z());
++	_new_msg = true;
++}
++
++void BlfWrenchSystem::onWind(const gz::msgs::Vector3d &msg)
++{
++	std::lock_guard<std::mutex> lock(_mutex);
++	_wind_world.Set(msg.x(), msg.y(), msg.z());
++	_new_wind = true;
++}
++
++bool BlfWrenchSystem::resolveVehicle(gz::sim::EntityComponentManager &ecm)
++{
++	if (_link != gz::sim::kNullEntity && _link_model_name == _model_name) {
++		return true;
++	}
++
++	if (_model_name.empty()) {
++		return false;
++	}
++
++	const gz::sim::Entity model_entity = ecm.EntityByComponents(gz::sim::components::Name(_model_name),
++					     gz::sim::components::Model());
++
++	if (model_entity == gz::sim::kNullEntity) {
++		return false;
++	}
++
++	gz::sim::Model model(model_entity);
++	_link = model.LinkByName(ecm, _link_name);
++	_link_model_name = _model_name;
++
++	if (_link == gz::sim::kNullEntity) {
++		gzerr << "[BlfWrenchSystem] link " << _link_name << " not found in " << _model_name << std::endl;
++		return false;
++	}
++
++	gz::sim::Link(_link).EnableVelocityChecks(ecm, true); // creates the WorldPose/WorldLinearVelocity components
++
++	// rotors of the report (rotor_i link, rotor_i_joint)
++	_rotor_links.clear();
++	_rotor_joints.clear();
++
++	for (int i = 0; i < _rotor_count; i++) {
++		const gz::sim::Entity l = model.LinkByName(ecm, "rotor_" + std::to_string(i));
++		const gz::sim::Entity j = model.JointByName(ecm, "rotor_" + std::to_string(i) + "_joint");
++
++		if (l != gz::sim::kNullEntity && j != gz::sim::kNullEntity) {
++			gz::sim::Link(l).EnableVelocityChecks(ecm, true);
++			_rotor_links.push_back(l);
++			_rotor_joints.push_back(j);
++		}
++	}
++
++	gzmsg << "[BlfWrenchSystem] vehicle " << _model_name << "::" << _link_name << ", " << _rotor_links.size()
++	      << " rotors for the aerodynamic report" << std::endl;
++	return true;
++}
++
++void BlfWrenchSystem::PreUpdate(const gz::sim::UpdateInfo &info, gz::sim::EntityComponentManager &ecm)
++{
++	if (info.paused) {
++		return;
++	}
++
++	std::lock_guard<std::mutex> lock(_mutex);
++
++	// wind model active while wind messages arrive (blf_control BLF_WIND_EN = 1)
++	if (_new_wind) {
++		_new_wind = false;
++		_have_wind = true;
++		_last_wind_sim_time = info.simTime;
++	}
++
++	const bool wind_active = _have_wind && info.simTime - _last_wind_sim_time <= std::chrono::milliseconds(100);
++	const gz::math::Vector3d wind = wind_active ? _wind_world : gz::math::Vector3d::Zero;
++
++	// wind of the gz wind entity (read by the MulticopterMotorModel in this step)
++	if (_wind_entity != gz::sim::kNullEntity) {
++		ecm.SetComponentData<gz::sim::components::WorldLinearVelocity>(_wind_entity, wind);
++	}
++
++	if (_new_msg) {
++		_new_msg = false;
++		_have_msg = true;
++		_last_msg_sim_time = info.simTime;
++	}
++
++	if (!resolveVehicle(ecm)) {
++		return;
++	}
++
++	gz::sim::Link link(_link);
++	const auto pose = link.WorldPose(ecm);
++	const auto vel = link.WorldLinearVelocity(ecm);
++	const auto inertial = ecm.Component<gz::sim::components::Inertial>(_link);
++
++	if (!pose || !vel || !inertial) {
++		return;
++	}
++
++	const gz::math::Quaterniond &q = pose->Rot();
++
++	// body drag: quadratic in the velocity relative to the air, along the body axes, applied at the CoM (wind model
++	// active only)
++	const gz::math::Vector3d v_air = *vel - wind;
++	const gz::math::Vector3d v_b = q.RotateVectorReverse(v_air);
++	const gz::math::Vector3d f_b(-0.5 * _rho * _cda.X() * std::abs(v_b.X()) * v_b.X(),
++				     -0.5 * _rho * _cda.Y() * std::abs(v_b.Y()) * v_b.Y(),
++				     -0.5 * _rho * _cda.Z() * std::abs(v_b.Z()) * v_b.Z());
++	const gz::math::Vector3d f_body = wind_active ? q.RotateVector(f_b) : gz::math::Vector3d::Zero;
++
++	gz::math::Vector3d force = f_body;
++	gz::math::Vector3d torque_world{};
++
++	// disturbance wrench of S1 (while blf_control publishes it)
++	if (_have_msg && info.simTime - _last_msg_sim_time <= std::chrono::milliseconds(100)) {
++		force += _force_world;
++		torque_world = q.RotateVector(_torque_body);
++	}
++
++	const gz::math::Vector3d com_offset = inertial->Data().Pose().Pos();
++	link.AddWorldWrench(ecm, force, torque_world, com_offset);
++
++	// report: body drag and the rotor drag of the motor model, -|w| c_rd v_air,perp per rotor (axis: body z)
++	if (wind_active && ++_steps % _report_every == 0) {
++		gz::math::Vector3d f_rotor{};
++		const gz::math::Vector3d axis = q.RotateVector(gz::math::Vector3d::UnitZ);
++
++		for (size_t i = 0; i < _rotor_links.size(); i++) {
++			const auto v_rotor = gz::sim::Link(_rotor_links[i]).WorldLinearVelocity(ecm);
++			const auto jv = ecm.Component<gz::sim::components::JointVelocity>(_rotor_joints[i]);
++
++			if (!v_rotor || !jv || jv->Data().empty()) {
++				continue;
++			}
++
++			const double w_real = jv->Data()[0] * _rotor_slowdown;
++			const gz::math::Vector3d va = *v_rotor - wind;
++			const gz::math::Vector3d v_perp = va - va.Dot(axis) * axis;
++			f_rotor += -std::abs(w_real) * _rotor_drag_coef * v_perp;
++		}
++
++		gz::msgs::Float_V msg;
++		const gz::math::Vector3d total = f_body + f_rotor;
++
++		for (const gz::math::Vector3d &v : {total, f_body, f_rotor, wind, v_air}) {
++			msg.add_data(static_cast<float>(v.X()));
++			msg.add_data(static_cast<float>(v.Y()));
++			msg.add_data(static_cast<float>(v.Z()));
++		}
++
++		_aero_pub.Publish(msg);
++	}
++}
+diff --git a/src/modules/simulation/gz_plugins/blf_wrench/BlfWrenchSystem.hpp b/src/modules/simulation/gz_plugins/blf_wrench/BlfWrenchSystem.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..63bd1799b71818def3b49d8c059dc794727437d4
+--- /dev/null
++++ b/src/modules/simulation/gz_plugins/blf_wrench/BlfWrenchSystem.hpp
+@@ -0,0 +1,118 @@
++/****************************************************************************
++ *
++ *   Copyright (c) 2026 PX4 Development Team. All rights reserved.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ *
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in
++ *    the documentation and/or other materials provided with the
++ *    distribution.
++ * 3. Neither the name PX4 nor the names of its contributors may be
++ *    used to endorse or promote products derived from this software
++ *    without specific prior written permission.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
++ * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
++ * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
++ * FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
++ * COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
++ * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
++ * BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS
++ * OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED
++ * AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
++ * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
++ * ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
++ * POSSIBILITY OF SUCH DAMAGE.
++ *
++ ****************************************************************************/
++
++/**
++ * @file BlfWrenchSystem.hpp
++ *
++ * Gazebo world system for the blf_control experiments:
++ *  - S1: applies the disturbance wrench requested by blf_control (uORB blf_wrench, forwarded by gz_bridge on
++ *    /world/<world>/blf_wrench) at the CoM of the vehicle link;
++ *  - S3: wind. Maintains the gz wind entity (components::Wind + WorldLinearVelocity) with the wind velocity
++ *    received on /world/<world>/blf_wind, so that the MulticopterMotorModel computes the rotor drag with the
++ *    velocity relative to the air, and applies the quadratic body drag (fuselage, arms, legs) computed with the
++ *    velocity of the vehicle link relative to the air. The total aerodynamic force (body drag + rotor drag with the
++ *    formula of the motor model) is published on /world/<world>/blf_aero for the log. The wind model (wind entity
++ *    velocity and body drag) is active only while wind messages arrive (blf_control BLF_WIND_EN = 1); otherwise
++ *    the wind is zero and no body drag is applied (S1/S2 unchanged).
++ *
++ * SDF parameters: link_name (base_link), air_density [kg/m^3] (1.225), body_cda [m^2] (Cd*A along the body x, y, z
++ * axes; 0.04 0.04 0.045), rotor_drag_coefficient (as the motor model, 8.06428e-05), rotor_velocity_slowdown (10),
++ * rotor_count (4), report_every [steps] (4).
++ */
++
++#pragma once
++
++#include <mutex>
++#include <string>
++#include <vector>
++
++#include <gz/math/Vector3.hh>
++#include <gz/msgs/entity_wrench.pb.h>
++#include <gz/msgs/vector3d.pb.h>
++#include <gz/sim/EntityComponentManager.hh>
++#include <gz/sim/System.hh>
++#include <gz/transport/Node.hh>
++
++namespace custom
++{
++class BlfWrenchSystem:
++	public gz::sim::System,
++	public gz::sim::ISystemConfigure,
++	public gz::sim::ISystemPreUpdate
++{
++public:
++	void Configure(const gz::sim::Entity &entity,
++		       const std::shared_ptr<const sdf::Element> &sdf,
++		       gz::sim::EntityComponentManager &ecm,
++		       gz::sim::EventManager &eventMgr) final;
++
++	void PreUpdate(const gz::sim::UpdateInfo &info,
++		       gz::sim::EntityComponentManager &ecm) final;
++
++private:
++	void onWrench(const gz::msgs::EntityWrench &msg);
++	void onWind(const gz::msgs::Vector3d &msg);
++	bool resolveVehicle(gz::sim::EntityComponentManager &ecm);
++
++	gz::transport::Node _node;
++	gz::transport::Node::Publisher _aero_pub;
++	std::mutex _mutex;
++
++	// disturbance wrench (S1)
++	std::string _link_name{"base_link"};
++	std::string _model_name;
++	gz::math::Vector3d _force_world{};
++	gz::math::Vector3d _torque_body{};
++	bool _new_msg{false};
++	bool _have_msg{false};
++	std::chrono::steady_clock::duration _last_msg_sim_time{};
++	gz::sim::Entity _link{gz::sim::kNullEntity};
++	std::string _link_model_name;
++
++	// wind (S3)
++	gz::math::Vector3d _wind_world{};                ///< wind velocity, world ENU [m/s]
++	bool _new_wind{false};
++	bool _have_wind{false};
++	std::chrono::steady_clock::duration _last_wind_sim_time{};
++	gz::sim::Entity _wind_entity{gz::sim::kNullEntity};
++	double _rho{1.225};
++	gz::math::Vector3d _cda{0.04, 0.04, 0.045};      ///< Cd*A along the body axes [m^2]
++	double _rotor_drag_coef{8.06428e-05};
++	double _rotor_slowdown{10.0};
++	int _rotor_count{4};
++	int _report_every{4};
++	uint64_t _steps{0};
++	std::vector<gz::sim::Entity> _rotor_links;
++	std::vector<gz::sim::Entity> _rotor_joints;
++};
++} // end namespace custom
+diff --git a/src/modules/simulation/gz_plugins/blf_wrench/CMakeLists.txt b/src/modules/simulation/gz_plugins/blf_wrench/CMakeLists.txt
+new file mode 100644
+index 0000000000000000000000000000000000000000..b012f1ea262e8c5d3007b0c3c1c877de8b632c53
+--- /dev/null
++++ b/src/modules/simulation/gz_plugins/blf_wrench/CMakeLists.txt
+@@ -0,0 +1,49 @@
++############################################################################
++#
++#   Copyright (c) 2026 PX4 Development Team. All rights reserved.
++#
++# Redistribution and use in source and binary forms, with or without
++# modification, are permitted provided that the following conditions
++# are met:
++#
++# 1. Redistributions of source code must retain the above copyright
++#    notice, this list of conditions and the following disclaimer.
++# 2. Redistributions in binary form must reproduce the above copyright
++#    notice, this list of conditions and the following disclaimer in
++#    the documentation and/or other materials provided with the
++#    distribution.
++# 3. Neither the name PX4 nor the names of its contributors may be
++#    used to endorse or promote products derived from this software
++#    without specific prior written permission.
++#
++# THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
++# "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
++# LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
++# FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
++# COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
++# INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
++# BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS
++# OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED
++# AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
++# LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
++# ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
++# POSSIBILITY OF SUCH DAMAGE.
++#
++############################################################################
++
++# External wrench at the CoM for disturbance injection (blf_control -> gz_bridge -> this system).
++project(BlfWrenchSystem)
++
++add_library(${PROJECT_NAME} SHARED
++    BlfWrenchSystem.cpp
++)
++
++target_link_libraries(${PROJECT_NAME}
++    PUBLIC ${GZ_PLUGIN_TARGET}
++    PUBLIC ${GZ_SIM_TARGET}
++    PUBLIC ${GZ_TRANSPORT_TARGET}
++)
++
++target_include_directories(${PROJECT_NAME}
++    PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
++)
